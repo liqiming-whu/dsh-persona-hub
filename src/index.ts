@@ -229,8 +229,10 @@ export function apply(ctx: Context, entry: Config): void {
   // Self-sufficient time grounding. Empty whenever `dsh-environment-context`
   // is already injecting the time itself, so nothing is duplicated; and it
   // keeps injecting when that plugin is absent, disabled, or time-less.
+  // Registered as dynamic context, not a prompt section: the tail snapshot
+  // may change freely without invalidating the system-prompt prefix cache.
   ctx.effect(() =>
-    ctx.systemPrompt.section({
+    ctx.systemPrompt.context({
       name: 'persona-hub-time',
       order: entry.timeSectionOrder,
       interpolate: false,

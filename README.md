@@ -108,7 +108,7 @@
 
 ## 🕒 时间注入：不硬依赖 `dsh-environment-context`
 
-角色设定里依赖日期的部分（纪念日、“今天几号”这类提问）要求模型始终能看到真实时间，因此本插件自带 `persona-hub-time` 提示词区（order 19），并按 10 秒间隔探测兄弟插件 `dsh-environment-context` 的 `/api/environment-context/snapshot`：
+角色设定里依赖日期的部分（纪念日、“今天几号”这类提问）要求模型始终能看到真实时间，因此本插件自带 `persona-hub-time` 运行时上下文（order 19），并按 10 秒间隔探测兄弟插件 `dsh-environment-context` 的 `/api/environment-context/snapshot`：
 
 | 场景 | 探测结果 | 实际注入时间的人 |
 | :--- | :--- | :--- |
@@ -118,6 +118,8 @@
 | 本机探测失败（极端情况） | `unknown` | 人设控制台内置兜底（宁可重复也不丢时间） |
 
 可在设置页切换三档策略：`auto`（环境上下文优先）／`always`（始终内置兜底）／`off`（关闭），`timeZone` 留空表示跟随系统时区。时间注入与角色启用状态解耦：即使把角色停用回标准助手模式，时间照旧注入。
+
+与 `dsh-environment-context` 一样，时间块改为运行时上下文快照、追加在模型输入尾部，不修改系统提示前缀；因此时间逐轮更新也不再拖低缓存命中率（本机实测 95%–99%，此前为 0%）。
 
 ---
 

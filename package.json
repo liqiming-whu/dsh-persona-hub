@@ -1,6 +1,6 @@
 {
   "name": "dsh-persona-hub",
-  "version": "1.7.3",
+  "version": "1.8.0",
   "description": "人设控制台 (Persona Console) for DeepSeek Harness — per-session persona binding, a conversation header picker, a configurable sidebar card, three built-in personas, and external *-persona discovery.",
   "homepage": "https://github.com/liqiming-whu/dsh-persona-hub#readme",
   "engines": {
