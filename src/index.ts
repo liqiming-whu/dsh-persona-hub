@@ -8,6 +8,7 @@ import '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import { registerDshGo } from './dshgo.ts'
 import { registerPersonaState, replyJson } from './host-state.ts'
+import { createTurnTextCache } from './turn-text.ts'
 import {
   buildPersonaSystemPrompt,
   computePersonaStatusBadge,
@@ -229,16 +230,21 @@ export function apply(ctx: Context, entry: Config): void {
   // Self-sufficient time grounding. Empty whenever `dsh-environment-context`
   // is already injecting the time itself, so nothing is duplicated; and it
   // keeps injecting when that plugin is absent, disabled, or time-less.
-  // Registered as dynamic context, not a prompt section: the tail snapshot
-  // may change freely without invalidating the system-prompt prefix cache.
+  // Registered as dynamic context, not a prompt section. Keep the complete
+  // contribution stable across tool steps and admission refreshes of one turn.
+  const timeTurnText = createTurnTextCache()
   ctx.effect(() =>
     ctx.systemPrompt.context({
       name: 'persona-hub-time',
       order: entry.timeSectionOrder,
       interpolate: false,
-      text: () => {
-        void timeInjector.refresh()
-        return timeInjector.compose(readSettings(entry))
+      text: assembly => {
+        const settings = readSettings(entry)
+        const revision = JSON.stringify([settings.timeFallback, settings.timeZone])
+        return timeTurnText(assembly, revision, () => {
+          void timeInjector.refresh()
+          return timeInjector.compose(settings)
+        })
       },
     }),
   )

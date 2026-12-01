@@ -5,6 +5,7 @@ import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
 import { discoverPersonas, renderPersonaSystemPrompt, type PersonaHubSettings } from './personas.ts'
 import { getDshUsageTelemetry } from './telemetry.ts'
 import type { TimeInjector } from './time.ts'
+import { createTurnTextCache } from './turn-text.ts'
 
 interface LiveSession {
   readonly id: string
@@ -243,16 +244,25 @@ export function registerPersonaState(ctx: Context, options: HostStateOptions) {
 
   registerMutation('/api/persona-hub/session', ({ sessionId, personaId }) => setSessionPersona(sessionId, personaId))
 
+  const turnText = createTurnTextCache()
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'persona-hub',
     order: sectionOrder,
     interpolate: false,
     text: (assembly: AssembleContext) => {
       const session = sessionForPrompt(assembly)
-      const now = new Date()
-      const personas = discoverPersonas(readSettings(), now, personaFor(session?.id ?? null))
-      if (personas.activeCount === 0) return ''
-      return renderPersonaSystemPrompt(personas)
+      const settings = readSettings()
+      const binding = personaFor(session?.id ?? null)
+      // Explicit selection/image/discovery changes take effect on the next
+      // request, without invalidating unrelated sessions or sidebar-only edits.
+      const revision = JSON.stringify([
+        settings.enabled, settings.activePersona, settings.preferredImageMode,
+        settings.scanExternalDirs, settings.externalPluginsDir, binding,
+      ])
+      return turnText(assembly, revision, () => {
+        const personas = discoverPersonas(settings, new Date(), binding)
+        return renderPersonaSystemPrompt(personas)
+      })
     },
   }))
 

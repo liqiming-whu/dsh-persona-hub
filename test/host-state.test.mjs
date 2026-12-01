@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -28,7 +28,7 @@ const renderPersonaPrompt = assembly => renderPrompt({
   sections: assembly.sections.filter(section => section.name === 'persona-hub'),
 })
 
-async function host(t, raw = {}, { commit = () => {}, writable = true, native = false } = {}) {
+async function host(t, raw = {}, { commit = () => {}, writable = true, native = false, origin = '' } = {}) {
   const ctx = new Context()
   const routes = new Map()
   const panels = new Map()
@@ -59,6 +59,7 @@ async function host(t, raw = {}, { commit = () => {}, writable = true, native = 
   let changes = 0
 
   ctx.provide('webServer', {
+    getOrigin: () => origin,
     register(route) {
       routes.set(route.path, route.handler)
       return () => routes.delete(route.path)
@@ -135,6 +136,100 @@ async function host(t, raw = {}, { commit = () => {}, writable = true, native = 
     listReads: () => listReads,
   }
 }
+
+test('persona text is stable per scope/turn but explicit selection changes are immediate', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'persona-turn-test-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const id = 'turn-fixture-persona'
+  const fixture = join(dir, id)
+  await mkdir(fixture)
+  await writeFile(join(fixture, 'plugin.json'), JSON.stringify({ name: id }))
+  const rules = join(fixture, 'AGENTS.md')
+  await writeFile(rules, 'turn-content-first')
+  const h = await host(t, { scanExternalDirs: true, externalPluginsDir: dir, activePersona: id })
+  const scopeA = h.agent(sessionA), scopeB = h.agent(sessionB)
+  const signal = new AbortController().signal
+  const context = { scope: scopeA, agent: scopeA, signal }
+  const prompt = async (value = context) => renderPersonaPrompt(await h.ctx.systemPrompt.assemble(value))
+  const events = t.mock.method(h.sessions.get(sessionA), 'snapshotEvents')
+  const original = await prompt()
+  assert.match(original, /turn-content-first/)
+  await writeFile(rules, 'turn-content-second')
+  assert.equal(await prompt(), original, 'tool steps must not reread persona rules')
+  assert.match(await prompt({ ...context, signal: new AbortController().signal }), /turn-content-second/)
+  assert.match(await prompt({ scope: scopeB, agent: scopeB, signal }), /turn-content-second/, 'another scope samples independently')
+  assert.match(await prompt({ scope: scopeA, agent: scopeA }), /turn-content-second/, 'no signal stays live')
+  assert.match(await prompt({ signal }), /turn-content-second/, 'no scope stays live')
+  assert.equal(events.mock.callCount(), 0, 'turn detection must not scan events')
+  await h.setSettings({ showSidebarCard: false })
+  assert.equal(await prompt(), original, 'sidebar changes do not refresh the prompt')
+  await h.setPersona(sessionB, 'none')
+  assert.equal(await prompt(), original, 'another session binding does not invalidate this one')
+  await h.setSettings({ preferredImageMode: 'secondary' })
+  assert.match(await prompt(), /turn-content-second/, 'image mode invalidates this turn')
+  await h.setPersona(sessionA, SESSION_PERSONA)
+  assert.match(await prompt(), new RegExp(SESSION_PERSONA))
+  await h.setPersona(sessionA, 'none')
+  assert.equal(await prompt(), '')
+  assert.equal(await prompt(), '', 'cached empty persona stays empty')
+  await h.setPersona(sessionA, null)
+  assert.match(await prompt(), /turn-content-second/)
+  await h.setSettings({ enabled: false })
+  assert.equal(await prompt(), '')
+  await h.setSettings({ enabled: true })
+  assert.match(await prompt(), /turn-content-second/)
+})
+
+test('fallback time is retained across tool steps and admission, resampled next turn', async t => {
+  const RealDate = globalThis.Date
+  let clock = RealDate.parse('2026-08-18T13:00:00Z')
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [clock])) }
+    static now() { return clock }
+  }
+  t.after(() => { globalThis.Date = RealDate })
+  const h = await host(t, { timeFallback: 'always', timeZone: 'UTC' })
+  const scope = h.agent(sessionA)
+  const context = { scope, agent: scope, signal: new AbortController().signal }
+  const text = a => a.contexts.find(c => c.name === 'persona-hub-time')?.text ?? ''
+  const original = await h.ctx.systemPrompt.assemble(context)
+  assert.ok(text(original))
+  clock += 61_000
+  assert.equal(text(await h.ctx.systemPrompt.assemble(context)), text(original))
+  assert.equal(text(h.ctx.systemPrompt.refreshContext(original, context)), text(original))
+  const next = text(await h.ctx.systemPrompt.assemble({ ...context, signal: new AbortController().signal }))
+  assert.notEqual(next, text(original))
+  assert.equal(text(await h.ctx.systemPrompt.assemble({ scope })), next)
+  const other = h.agent(sessionB)
+  assert.equal(text(await h.ctx.systemPrompt.assemble({ scope: other, agent: other, signal: context.signal })), next)
+  await h.setSettings({ timeFallback: 'off' })
+  assert.equal(text(await h.ctx.systemPrompt.assemble(context)), '')
+  assert.equal(text(h.ctx.systemPrompt.refreshContext(original, context)), '')
+  await h.setSettings({ timeFallback: 'always', timeZone: 'Asia/Shanghai' })
+  assert.match(text(await h.ctx.systemPrompt.assemble(context)), /Asia\/Shanghai/)
+})
+
+test('background time probe is adopted next turn, including a cached empty contribution', async t => {
+  let resolveProbe
+  const response = new Promise(resolve => { resolveProbe = resolve })
+  t.mock.method(globalThis, 'fetch', () => response)
+  const h = await host(t, { timeFallback: 'auto' }, { origin: 'http://127.0.0.1:9999' })
+  const scope = h.agent(sessionA)
+  const context = { scope, agent: scope, signal: new AbortController().signal }
+  const text = a => a.contexts.find(c => c.name === 'persona-hub-time')?.text ?? ''
+  const original = await h.ctx.systemPrompt.assemble(context)
+  assert.ok(text(original), 'unknown probe retains the existing fallback policy')
+  resolveProbe({ ok: true, status: 200, json: async () => ({ ok: true, prompt: 'Local time: supplied-by-environment' }) })
+  // Drain the asynchronous probe without a wall-clock sleep or network request.
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(text(await h.ctx.systemPrompt.assemble(context)), text(original))
+  assert.equal(text(h.ctx.systemPrompt.refreshContext(original, context)), text(original))
+  const nextContext = { ...context, signal: new AbortController().signal }
+  const next = await h.ctx.systemPrompt.assemble(nextContext)
+  assert.equal(text(next), '', 'next turn suppresses fallback when environment supplies time')
+  assert.equal(text(h.ctx.systemPrompt.refreshContext(next, nextContext)), '')
+  assert.equal(text(await h.ctx.systemPrompt.assemble(nextContext)), '')
+})
 
 test('native session switch updates the panel and strip while preserving the global default', async t => {
   const h = await host(t, { sessionPersonas: { [sessionA]: SESSION_PERSONA } }, { native: true })
