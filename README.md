@@ -59,7 +59,7 @@
 2. **双形象切换**：写实形象（默认）与第二参考图之间即时切换，用于确认生图时的面部一致性基准。
 3. **形象预览**：真实读取本地参考图，与生图实际使用的图片同源。
 4. **建议提问**：点击即填入聊天输入框并复制，便于快速进入角色语境。
-5. **已安装人设图鉴**：每行最多 4 张角色卡（当前内置 3 张），显示激活状态并可一键切换。
+5. **已安装人设图鉴**：每行最多 5 张角色卡（内置 3 张 + 外部人设），显示激活状态并可一键切换。
 6. **会话与上下文负载**：当前模型、提问轮数、生图调用次数、上下文占用进度条。
 7. **时间来源徽标**：显示当前时间由「环境上下文」还是「内置兜底」提供（见下）。
 
@@ -150,11 +150,11 @@
 
 ### 1. 从本仓库安装
 
-在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.7.3/dsh-persona-hub-1.7.3.tgz)，无需在目标机构建。也可以用命令行安装：
+在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.9.1/dsh-persona-hub-1.9.1.tgz)，无需在目标机构建。也可以用命令行安装：
 
 ```powershell
 # 桌面应用（profile 名为 desktop；`dsh web` 则为 web）
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.7.3/dsh-persona-hub-1.7.3.tgz
+dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.9.1/dsh-persona-hub-1.9.1.tgz
 ```
 
 如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。
@@ -170,7 +170,7 @@ pnpm pack
 ### 2. 首次打开
 
 - **会话顶栏**：角色名随会话切换。点击打开浮层，可绑定一个角色、选择「跟随默认」或仅对该会话选择「不用人设」。绑定会保存，下次打开会话时仍然生效；修改从后续模型请求起生效，不会改写已生成的消息。
-- **左侧栏**：底部角色卡提供最多 4 个快捷人设，打开会话时只切换该会话的人设，点击「右栏 ▸」可查看详情。
+- **左侧栏**：底部角色卡提供最多 5 个快捷人设，打开会话时只切换该会话的人设，点击「右栏 ▸」可查看详情。
 - **右侧栏**：原生标签页提供当前会话的人设图鉴与详情，支持拖动分隔条调宽及全屏。
 - **设置页 → 人设控制台**：可以隐藏左侧栏角色卡，或将卡片设为自适应／固定宽度（固定宽度不会撑宽侧栏）。默认人设只影响未单独绑定的会话；隐藏卡片不影响顶栏入口。
 
@@ -195,7 +195,7 @@ pnpm pack
 
 ## 🧩 兼容性
 
-- 需要 **DSH `0.2.2-rc.5` 或较新的 `0.2.x`**；已在桌面端 `0.2.2-rc.5` 验证会话顶栏。
+- 需要 **DSH `0.2.2-rc.1` 或较新的 `0.2.x`**；兼容当前 dsh-go 手机端与桌面端。
 - 可选协作插件：[`dsh-environment-context`](https://github.com/liqiming-whu/dsh-environment-context)（环境上下文，缺失时自动兜底）、[`@changfenhuang/dsh-genui`](https://github.com/omdsh-dev/dsh-genui)（若要让回复里的 `dsh-ui` 卡片渲染）。
 
 ---

@@ -685,7 +685,7 @@ export function HubPanel({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${Math.min(Math.max(personasData.allPersonas.length, 1), 4)}, minmax(0, 1fr))`,
+            gridTemplateColumns: `repeat(${Math.min(Math.max(personasData.allPersonas.length, 1), 5)}, minmax(0, 1fr))`,
             gap: 6,
           }}
         >

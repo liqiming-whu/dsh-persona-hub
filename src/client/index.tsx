@@ -22,7 +22,7 @@ function PersonaHubGlyph() {
   )
 }
 
-// Public sidebarRight contract on DSH rc.5. Keep the narrow projection here
+// Public sidebarRight contract used by DSH 0.2.2-rc.1+. Keep the narrow projection here
 // since the repo's renderer typings predate this service declaration.
 interface SidebarRight {
   mounted?: { getSnapshot(): string | undefined; subscribe(listener: () => void): () => void }
@@ -68,7 +68,7 @@ function SidebarCard({ sessionId, wide, openDetails }: { sessionId: string | nul
 
   const isAvailable = sessionId === null || status.sessionAvailable
   const active = isAvailable ? status.personas.activePersonas[0] : undefined
-  const names = isAvailable ? status.personas.allPersonas.slice(0, 4) : []
+  const names = isAvailable ? status.personas.allPersonas.slice(0, 5) : []
   const shortName = isAvailable ? personaLabel(active) : '人设不可用'
   const width = status.settings.sidebarCardWidth ?? 0
   const switchTo = async (id: string) => {
@@ -128,7 +128,7 @@ function SidebarCard({ sessionId, wide, openDetails }: { sessionId: string | nul
           style={{ ...smallButton, padding: '3px 6px', fontWeight: 600, flexShrink: 0 }}>右栏 ▸</button>}
       </div>
       {!!names.length && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 46px), 1fr))', gap: 4 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(Math.max(names.length, 1), 5)}, minmax(0, 1fr))`, gap: 4 }}>
           {names.map(p => (
             <button
               key={p.id}
