@@ -168,11 +168,11 @@
 
 ### 1. 从本仓库安装
 
-在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.9.1/dsh-persona-hub-1.9.1.tgz)，无需在目标机构建。也可以用命令行安装：
+在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.0/dsh-persona-hub-1.11.0.tgz)，无需在目标机构建。也可以用命令行安装：
 
 ```powershell
 # 桌面应用（profile 名为 desktop；`dsh web` 则为 web）
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.9.1/dsh-persona-hub-1.9.1.tgz
+dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.0/dsh-persona-hub-1.11.0.tgz
 ```
 
 如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。
