@@ -2,6 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
+import { BARE_TOOLS_PRESET_ID } from './bare-tools-preset.ts'
+import { listBarePluginContributions } from './bare-plugin-sections.ts'
+import type { BareToolCatalog } from './bare-tool-catalog.ts'
 import { discoverPersonas, renderPersonaSystemPrompt, type PersonaHubSettings } from './personas.ts'
 import { getDshUsageTelemetry } from './telemetry.ts'
 import type { TimeInjector } from './time.ts'
@@ -23,7 +26,7 @@ function lookupSession(ctx: Context, id: string): LiveSession | undefined {
   return session?.id === id ? session : undefined
 }
 
-function sessionForPrompt(assembly: AssembleContext): LiveSession | undefined {
+export function sessionForPrompt(assembly: AssembleContext): LiveSession | undefined {
   // dsh-agent's assembleContextFor(agent) passes { agent, scope: agent }.
   // Generic preset/registry assemblies can also have a non-agent scope.
   const scope = assembly.scope as { id?: string; session?: LiveSession } | undefined
@@ -76,7 +79,7 @@ function notifyPromptChange(ctx: Context): void {
   }
 }
 
-const MAX_BODY = 64 * 1024
+const MAX_BODY = 256 * 1024
 
 async function readJson(req: IncomingMessage): Promise<RawConfig> {
   const contentType = req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase()
@@ -133,18 +136,61 @@ function profileSettingsPatch(body: RawConfig): Partial<PersonaHubSettings> {
     }
     patch.sidebarCardWidth = width
   }
+  if (body.bareToolsPrompt !== undefined) {
+    if (typeof body.bareToolsPrompt !== 'string') throw new RequestError(400, 'Invalid bareToolsPrompt')
+    patch.bareToolsPrompt = body.bareToolsPrompt
+  }
   return patch
 }
 
 interface HostStateOptions {
+  toolCatalog: BareToolCatalog
+  readBareInjection(): { persona: boolean; plugins: readonly string[] }
   readSettings(): PersonaHubSettings
   readBindings(): Readonly<Record<string, string>>
+  readBareToolsBindings?(): Readonly<Record<string, string>>
+  isBareToolsRegistered?(): boolean
   sectionOrder: number
   timeInjector: TimeInjector
 }
 
+function presetForSessionId(ctx: Context, sessionId: string | null): string | null {
+  if (sessionId === null) return null
+  const session = lookupSession(ctx, sessionId)
+  const presets = (ctx as any).get?.('agentPresets') as {
+    presetForSession?(s: unknown): string | null
+    composedPreset?(c: Context): string | undefined
+  } | undefined
+  if (!presets) return null
+  if (session && typeof presets.presetForSession === 'function') {
+    try {
+      const selected = presets.presetForSession(session)
+      if (selected) return selected
+    } catch {
+      // Fall back to live agent composition.
+    }
+  }
+  const agents = (ctx as any).get?.('agents') as { get?(id: string): { ctx?: Context } | undefined } | undefined
+  const liveAgent = agents?.get?.(sessionId)
+  if (liveAgent?.ctx && typeof presets.composedPreset === 'function') {
+    try {
+      return presets.composedPreset(liveAgent.ctx) ?? null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
 export function registerPersonaState(ctx: Context, options: HostStateOptions) {
-  const { readSettings, readBindings, sectionOrder, timeInjector } = options
+  const {
+    readSettings,
+    readBindings,
+    readBareToolsBindings = (): Readonly<Record<string, string>> => ({}),
+    isBareToolsRegistered = () => false,
+    sectionOrder,
+    timeInjector,
+  } = options
 
   function personaFor(sessionId: string | null): string | null {
     if (sessionId === null) return null
@@ -152,10 +198,19 @@ export function registerPersonaState(ctx: Context, options: HostStateOptions) {
     return Object.hasOwn(bindings, sessionId) ? bindings[sessionId] : null
   }
 
+  function bareToolsPromptFor(sessionId: string | null): string | null {
+    if (sessionId === null) return null
+    const bindings = readBareToolsBindings()
+    return Object.hasOwn(bindings, sessionId) ? bindings[sessionId] : null
+  }
+
   function status(sessionId: string | null, summary = false) {
     const settings = readSettings()
     const now = new Date()
     const sessionPersona = personaFor(sessionId)
+    const sessionBareToolsPrompt = bareToolsPromptFor(sessionId)
+    const effectiveBareToolsPrompt = sessionBareToolsPrompt ?? (settings.bareToolsPrompt ?? '')
+    const sessionPreset = presetForSessionId(ctx, sessionId)
     const personas = discoverPersonas(settings, now, sessionPersona)
     const payload = {
       ok: true,
@@ -164,6 +219,11 @@ export function registerPersonaState(ctx: Context, options: HostStateOptions) {
       personas,
       sessionId,
       sessionPersona,
+      sessionPreset,
+      bareToolsPresetId: BARE_TOOLS_PRESET_ID,
+      bareToolsPresetRegistered: isBareToolsRegistered(),
+      sessionBareToolsPrompt,
+      effectiveBareToolsPrompt,
       sessionAvailable: sessionId !== null && !!lookupSession(ctx, sessionId) && !!profileEditor(ctx),
     }
     if (summary) return payload
@@ -189,6 +249,61 @@ export function registerPersonaState(ctx: Context, options: HostStateOptions) {
         return replyJson(res, 400, { ok: false, error: 'Invalid sessionId' })
       }
       return replyJson(res, 200, status(sessionId, searchParams.get('view') === 'summary'))
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: '/api/persona-hub/bare-injection',
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'POST') return replyJson(res, 405, { ok: false, error: 'method not allowed' })
+      try {
+        const body = req.method === 'POST' ? await readJson(req) : null
+        const available = await listBarePluginContributions(ctx)
+        if (body) {
+          const { persona, plugins } = body
+          if (typeof persona !== 'boolean' || !Array.isArray(plugins) || plugins.length > 128 ||
+              !plugins.every(id => typeof id === 'string' && id.length > 0 && id.length <= 214 && id.trim() === id) ||
+              new Set(plugins).size !== plugins.length) throw new RequestError(400, 'Invalid bare injection selection')
+          const supported = new Set(available.filter(item => item.supported).map(item => item.id))
+          await editProfileConfig(ctx, current => {
+            // A missing/disabled extension may be retained or removed, never newly enabled here.
+            const prior = new Set(Array.isArray(current.bareInjectionPlugins) ? current.bareInjectionPlugins : [])
+            if (plugins.some(id => !supported.has(id) && !prior.has(id))) throw new RequestError(400, 'Unknown or unsupported plugin contribution')
+            return { ...current, bareIncludePersona: persona, bareInjectionPlugins: [...plugins] }
+          })
+          notifyPromptChange(ctx)
+        }
+        return replyJson(res, 200, { ok: true, ...options.readBareInjection(), available })
+      } catch (error) {
+        if (error instanceof RequestError) return replyJson(res, error.status, { ok: false, error: error.message })
+        return replyJson(res, 500, { ok: false, error: 'Could not load or save the bare injection selection' })
+      }
+    },
+  }))
+
+  const { toolCatalog } = options
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/api/persona-hub/tool-list',
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'POST') return replyJson(res, 405, { ok: false, error: 'method not allowed' })
+      try {
+        const body = req.method === 'POST' ? await readJson(req) : null
+        await toolCatalog.ready()
+        if (body) {
+          const validated = () => {
+            try { return toolCatalog.validate(body.selected) }
+            catch (error) { throw new RequestError(400, error instanceof Error ? error.message : 'Invalid selection') }
+          }
+          validated() // Reject malformed input even when the editor is unavailable.
+          await editProfileConfig(ctx, current => ({ ...current, limitedToolSelection: validated() }))
+          notifyPromptChange(ctx)
+        }
+        return replyJson(res, 200, toolCatalog.snapshot())
+      } catch (error) {
+        if (error instanceof RequestError) return replyJson(res, error.status, { ok: false, error: error.message })
+        return replyJson(res, 500, { ok: false, error: 'Could not read or update the Creator tool catalog' })
+      }
     },
   }))
 
@@ -244,27 +359,44 @@ export function registerPersonaState(ctx: Context, options: HostStateOptions) {
 
   registerMutation('/api/persona-hub/session', ({ sessionId, personaId }) => setSessionPersona(sessionId, personaId))
 
+  async function setSessionBareToolsPrompt(sessionId: unknown, prompt: unknown) {
+    if (!isSessionId(sessionId)) throw new RequestError(400, 'Invalid sessionId')
+    if (prompt !== null && typeof prompt !== 'string') {
+      throw new RequestError(400, 'Invalid prompt')
+    }
+    const session = lookupSession(ctx, sessionId)
+    if (!session) throw new RequestError(404, 'Session is not live on this host')
+
+    await editProfileConfig(ctx, current => {
+      if (lookupSession(ctx, sessionId) !== session) throw new RequestError(404, 'Session is not live on this host')
+      const sessionBareToolsPrompts = { ...(current.sessionBareToolsPrompts as Record<string, string> | undefined) }
+      if (prompt === null) delete sessionBareToolsPrompts[sessionId]
+      else sessionBareToolsPrompts[sessionId] = prompt
+      return { ...current, sessionBareToolsPrompts }
+    })
+    notifyPromptChange(ctx)
+    return sessionId
+  }
+
+  registerMutation('/api/persona-hub/bare-tools-prompt', ({ sessionId, prompt }) =>
+    setSessionBareToolsPrompt(sessionId, prompt),
+  )
+
   const turnText = createTurnTextCache()
+  function resolvePersonaPrompt(assembly: AssembleContext): string {
+    const session = sessionForPrompt(assembly)
+    const settings = readSettings()
+    const binding = personaFor(session?.id ?? null)
+    // Share one effective persona and turn cache with bare presets that opt in.
+    const revision = JSON.stringify([
+      settings.enabled, settings.activePersona, settings.preferredImageMode,
+      settings.scanExternalDirs, settings.externalPluginsDir, binding,
+    ])
+    return turnText(assembly, revision, () => renderPersonaSystemPrompt(discoverPersonas(settings, new Date(), binding)))
+  }
   ctx.effect(() => ctx.systemPrompt.section({
-    name: 'persona-hub',
-    order: sectionOrder,
-    interpolate: false,
-    text: (assembly: AssembleContext) => {
-      const session = sessionForPrompt(assembly)
-      const settings = readSettings()
-      const binding = personaFor(session?.id ?? null)
-      // Explicit selection/image/discovery changes take effect on the next
-      // request, without invalidating unrelated sessions or sidebar-only edits.
-      const revision = JSON.stringify([
-        settings.enabled, settings.activePersona, settings.preferredImageMode,
-        settings.scanExternalDirs, settings.externalPluginsDir, binding,
-      ])
-      return turnText(assembly, revision, () => {
-        const personas = discoverPersonas(settings, new Date(), binding)
-        return renderPersonaSystemPrompt(personas)
-      })
-    },
+    name: 'persona-hub', order: sectionOrder, interpolate: false, text: resolvePersonaPrompt,
   }))
 
-  return { personaFor, setSessionPersona }
+  return { personaFor, setSessionPersona, bareToolsPromptFor, setSessionBareToolsPrompt, resolvePersonaPrompt }
 }

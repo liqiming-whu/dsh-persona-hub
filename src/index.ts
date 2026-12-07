@@ -6,8 +6,18 @@ import '@deepseek-ai/dsh-system-prompt'
 import '@deepseek-ai/dsh-host-webserver'
 import '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
+import {
+  BARE_TOOLS_PRESET_ID,
+  buildBareToolsPresetDefinition,
+  registerBareToolsPreset,
+  resolveBareToolsPersonaUrl,
+  type BareToolsPresetDefinition,
+  type BareToolsPresetHandle,
+} from './bare-tools-preset.ts'
+import { MAX_LIMITED_TOOLS, registerBareToolCatalog } from './bare-tool-catalog.ts'
+import { registerBarePluginSections } from './bare-plugin-sections.ts'
 import { registerDshGo } from './dshgo.ts'
-import { registerPersonaState, replyJson } from './host-state.ts'
+import { registerPersonaState, replyJson, sessionForPrompt } from './host-state.ts'
 import { createTurnTextCache } from './turn-text.ts'
 import {
   buildPersonaSystemPrompt,
@@ -38,6 +48,8 @@ import {
 } from './time.ts'
 
 export {
+  BARE_TOOLS_PRESET_ID,
+  buildBareToolsPresetDefinition,
   buildPersonaSystemPrompt,
   computePersonaStatusBadge,
   createTimeInjector,
@@ -49,11 +61,15 @@ export {
   localizeAssetPathRefs,
   localizePersonaWording,
   resolvePackageRoot,
+  registerBareToolsPreset,
+  resolveBareToolsPersonaUrl,
   resolvePersonaAssetFile,
   resolveTimeZone,
   rewritePersonaRulesForDsh,
 }
 export type {
+  BareToolsPresetDefinition,
+  BareToolsPresetHandle,
   EnvironmentContextState,
   ImageMode,
   PersonaBadge,
@@ -71,7 +87,13 @@ export const name = 'persona-hub'
 export const inject = ['systemPrompt', 'webServer', 'skills']
 export const SETTINGS_NAMESPACE = 'persona-hub'
 
-type VolatileFields = Required<PersonaHubSettings> & { sessionPersonas: Record<string, string> }
+type VolatileFields = Required<PersonaHubSettings> & {
+  limitedToolSelection: string[] | null
+  bareIncludePersona: boolean
+  bareInjectionPlugins: string[]
+  sessionPersonas: Record<string, string>
+  sessionBareToolsPrompts: Record<string, string>
+}
 type OrderSchema = Schemastery<number, number, 'defined'>
 type ConfigFields = {
   [K in keyof VolatileFields]: Schemastery<VolatileFields[K], VolatileFields[K], 'volatile-defined'>
@@ -85,7 +107,12 @@ export const Config: ReturnType<typeof z.object<ConfigFields>> = z.object({
   externalPluginsDir: z.string().default('').volatile(),
   showSidebarCard: z.boolean().default(true).volatile(),
   sidebarCardWidth: z.union([0, z.number().min(160).max(480).step(1)]).default(0).volatile(),
+  bareToolsPrompt: z.string().default('').volatile(),
+  bareIncludePersona: z.boolean().default(false).volatile(),
+  bareInjectionPlugins: z.array(z.string().required()).max(128).default([]).volatile(),
+  limitedToolSelection: z.union([z.const(null), z.array(z.string().required()).max(MAX_LIMITED_TOOLS)]).default(null).volatile(),
   sessionPersonas: z.dict(z.string()).default({}).volatile(),
+  sessionBareToolsPrompts: z.dict(z.string()).default({}).volatile(),
   // Time grounding is self-sufficient: `dsh-environment-context` is optional.
   timeFallback: z.union(['auto', 'always', 'off']).default('auto').volatile(),
   timeZone: z.string().default('').volatile(),
@@ -107,6 +134,7 @@ export function readSettings(
     externalPluginsDir: overrides.externalPluginsDir ?? entry.externalPluginsDir.get(),
     showSidebarCard: overrides.showSidebarCard ?? entry.showSidebarCard.get(),
     sidebarCardWidth: overrides.sidebarCardWidth ?? entry.sidebarCardWidth.get(),
+    bareToolsPrompt: overrides.bareToolsPrompt ?? entry.bareToolsPrompt.get(),
     timeFallback: (overrides.timeFallback ?? entry.timeFallback.get()) as TimeFallbackMode,
     timeZone: overrides.timeZone ?? entry.timeZone.get(),
   }
@@ -220,11 +248,27 @@ export function apply(ctx: Context, entry: Config): void {
     }),
   )
 
+  const toolCatalog = registerBareToolCatalog(ctx, BARE_TOOLS_PRESET_ID, () => entry.limitedToolSelection?.get())
+  const readBareInjection = () => ({ persona: entry.bareIncludePersona.get(), plugins: entry.bareInjectionPlugins.get() })
+  registerBarePluginSections(ctx, () => entry.bareInjectionPlugins.get())
+
   const personaState = registerPersonaState(ctx, {
+    toolCatalog,
     readSettings: () => readSettings(entry),
     readBindings: () => entry.sessionPersonas.get(),
+    readBareToolsBindings: () => entry.sessionBareToolsPrompts.get(),
+    readBareInjection,
+    isBareToolsRegistered: () => bareToolsPreset.isRegistered(),
     sectionOrder: entry.sectionOrder,
     timeInjector,
+  })
+
+  const bareToolsPreset = registerBareToolsPreset(ctx, {
+    resolvePrompt: assembly => {
+      const extra = personaState.bareToolsPromptFor(sessionForPrompt(assembly)?.id ?? null) ?? entry.bareToolsPrompt.get()
+      const persona = entry.bareIncludePersona.get() ? personaState.resolvePersonaPrompt(assembly) : ''
+      return [persona, extra].filter(Boolean).join('\n\n')
+    },
   })
 
   // Self-sufficient time grounding. Empty whenever `dsh-environment-context`

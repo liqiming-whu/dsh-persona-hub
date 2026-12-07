@@ -1,10 +1,10 @@
 {
   "name": "dsh-persona-hub",
-  "version": "1.9.1",
+  "version": "1.11.0",
   "description": "人设控制台 (Persona Console) for DeepSeek Harness — per-session persona binding, a conversation header picker, a configurable sidebar card, three built-in personas, and external *-persona discovery.",
   "homepage": "https://github.com/liqiming-whu/dsh-persona-hub#readme",
   "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
   },
   "icon": "assets/logo.svg",
   "keywords": [
@@ -29,6 +29,10 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
+    },
+    "./bare-tools-persona": {
+      "types": "./lib/bare-tools-persona.d.ts",
+      "default": "./lib/bare-tools-persona.js"
     },
     "./client": {
       "types": "./lib/client.d.cts",
@@ -67,11 +71,14 @@
     "build": "tsdown",
     "watch": "tsdown --watch",
     "check": "tsc --noEmit && pnpm test",
-    "test": "pnpm run build && node test/personas.test.mjs && node test/telemetry.test.mjs && node test/time.test.mjs && node test/host-state.test.mjs",
+    "test": "pnpm run build && node --test test/*.test.mjs",
     "prepare": "pnpm run build"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.4",
+    "@deepseek-ai/cordis": ">=4.0.4 <5",
+    "@deepseek-ai/dsh-tool-executor-native": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/dsh-scope": ">=0.2.2-rc.5 <0.3.0-0",
+    "dsh-ops": ">=0.5.7 <1",
     "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/dsh-client-ui-settings": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/dsh-host-webserver": ">=0.2.0-rc.2 <0.3.0-0",
@@ -80,6 +87,11 @@
     "@deepseek-ai/dsh-system-prompt": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/schemastery": "~3.18.4",
     "react": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "dsh-ops": { "optional": true },
+    "@deepseek-ai/dsh-tool-executor-native": { "optional": true },
+    "@deepseek-ai/dsh-scope": { "optional": true }
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.0.4",

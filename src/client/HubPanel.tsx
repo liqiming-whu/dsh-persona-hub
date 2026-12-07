@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import type { ImageMode, PersonaItem, PersonasSnapshot, TimeFallbackMode, UsageTelemetry } from '../index.ts'
+import { BareToolsPromptCard } from './BareToolsPromptCard.tsx'
+import { BareToolListCard } from './BareToolListCard.tsx'
+import { BareInjectionCard } from './BareInjectionCard.tsx'
+import { barePresetLabel } from './barePresets.ts'
 import { personaLabel, postHubSwitch, postSessionPersona, useHubStatus } from './status.ts'
 
 /**
@@ -314,6 +318,15 @@ export function HubPanel({
 
         </div>
       </div>
+
+      {/* Bare-Tools Preset Custom Prompt Card (top of panel when active in this session) */}
+      {sessionId && barePresetLabel(statusData?.sessionPreset) && (
+        <BareToolsPromptCard
+          sessionId={sessionId}
+          statusData={statusData}
+          onToast={showToast}
+        />
+      )}
 
       {/* Section 1: Active Persona / Preview Showcase */}
       <div style={cardStyle}>
@@ -928,6 +941,24 @@ export function HubPanel({
         </div>
       </div>
 
+      {/* Bare-Tools Preset Custom Prompt Entry */}
+      {sessionId && !barePresetLabel(statusData?.sessionPreset) && (
+        <BareToolsPromptCard
+          sessionId={sessionId}
+          statusData={statusData}
+          collapsible
+          defaultOpen={false}
+          onToast={showToast}
+        />
+      )}
+      {!sessionId && showAdvancedConfig && (
+        <>
+          <BareToolListCard theme={DSH_TOKENS} />
+          <BareInjectionCard theme={DSH_TOKENS} />
+          <BareToolsPromptCard statusData={statusData} onToast={showToast} />
+        </>
+      )}
+
       {/* Optional Advanced Settings & Live Prompt Preview (shown in Settings page) */}
       {showAdvancedConfig && settings && (
         <div style={cardStyle}>
@@ -940,7 +971,7 @@ export function HubPanel({
             }}
           >
             <span style={{ fontSize: 12, fontWeight: 700, color: DSH_TOKENS.textSecondary }}>
-              高级设置与系统提示词注入预览
+              高级设置与默认人设提示词预览
             </span>
             <button
               type="button"
@@ -955,7 +986,7 @@ export function HubPanel({
                 cursor: 'pointer',
               }}
             >
-              {showPromptPreview ? '收起注入预览' : '查看实时注入 Prompt'}
+              {showPromptPreview ? '收起人设预览' : '预览默认人设提示词'}
             </button>
           </div>
 

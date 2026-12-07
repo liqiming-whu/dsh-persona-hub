@@ -11,6 +11,11 @@ export interface HubStatusPayload {
   ok: true
   sessionId: string | null
   sessionPersona: string | null
+  sessionPreset?: string | null
+  bareToolsPresetId?: string
+  bareToolsPresetRegistered?: boolean
+  sessionBareToolsPrompt?: string | null
+  effectiveBareToolsPrompt?: string
   sessionAvailable: boolean
   settings: PersonaHubSettings
   personas: PersonasSnapshot
@@ -41,11 +46,20 @@ export function personaLabel(persona?: PersonaItem | null): string {
   return persona.displayName.replace(/\s*[(（][^)）]*[)）]\s*$/, '').trim() || persona.displayName
 }
 
+// All hub endpoints use the current Web GUI's same-origin connection and credentials.
+export async function requestHubJson(path: string, init: RequestInit = {}): Promise<unknown> {
+  const res = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init })
+  const data = await res.json().catch(() => null)
+  if (!res.ok || data?.ok === false) {
+    throw new Error(typeof data?.error === 'string' && data.error ? data.error : `请求失败（HTTP ${res.status}）`)
+  }
+  if (!data || data.ok !== true) throw new Error('未收到有效的控制台数据，请检查连接或更新插件。')
+  return data
+}
+
 async function requestStatus(path: string, key: SessionKey, init: RequestInit = {}): Promise<HubStatusPayload> {
-  const res = await fetch(path, { cache: 'no-store', ...init })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = await res.json() as HubStatusPayload
-  if (data.ok !== true || data.sessionId !== key) throw new Error('人设状态与当前会话不匹配')
+  const data = await requestHubJson(path, init) as HubStatusPayload
+  if (data.sessionId !== key) throw new Error('人设状态与当前会话不匹配')
   return data
 }
 
@@ -139,4 +153,8 @@ export function postHubSwitch(patch: Partial<PersonaHubSettings>): Promise<HubSt
 
 export function postSessionPersona(sessionId: string, personaId: string | null): Promise<HubStatusPayload> {
   return post('/api/persona-hub/session', sessionId, { sessionId, personaId })
+}
+
+export function postSessionBareToolsPrompt(sessionId: string, prompt: string | null): Promise<HubStatusPayload> {
+  return post('/api/persona-hub/bare-tools-prompt', sessionId, { sessionId, prompt })
 }

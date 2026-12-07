@@ -2,7 +2,11 @@ import { defineConfig } from 'tsdown'
 
 export default defineConfig([
   {
-    entry: ['src/index.ts'],
+    entry: {
+      index: 'src/index.ts',
+      'bare-tools-persona': 'src/bare-tools-persona.ts',
+      'bare-limited': 'src/bare-limited.ts',
+    },
     format: ['esm'],
     dts: true,
     clean: true,

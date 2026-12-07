@@ -25,6 +25,7 @@ export interface PersonaHubSettings {
   timeZone?: string
   showSidebarCard?: boolean
   sidebarCardWidth?: number
+  bareToolsPrompt?: string
 }
 
 export interface PersonaBadge {

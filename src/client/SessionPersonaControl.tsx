@@ -1,5 +1,6 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react'
 import { DSH_TOKENS } from './HubPanel.tsx'
+import { barePresetLabel } from './barePresets.ts'
 import { personaLabel, postSessionPersona, useHubStatus } from './status.ts'
 
 const ellipsis: React.CSSProperties = {
@@ -32,6 +33,7 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
   const active = data?.personas.activePersonas[0]
   const label = data && data.sessionAvailable ? personaLabel(active) : '人设'
   const available = data?.sessionAvailable === true
+  const bareLabel = barePresetLabel(data?.sessionPreset)
   const hasPopover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype
 
   // The native top layer escapes DSH's clipped header and provides light-dismiss / Escape.
@@ -153,7 +155,9 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
             >×</button>
           </div>
           <p style={{ margin: '5px 0 10px', color: DSH_TOKENS.textSecondary }}>
-            只影响此会话的后续回复，不会改动默认人设。
+            {bareLabel
+              ? `当前会话使用「${bareLabel}」。在「设置 → 人设控制台 → 裸模提示词注入」开启人设后，才会使用这里选的人设；右侧栏的额外要求不受影响。`
+              : '只影响此会话的后续回复，不会改动默认人设。'}
           </p>
           {available && data ? (
             <>

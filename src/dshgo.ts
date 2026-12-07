@@ -190,6 +190,9 @@ export function registerDshGo(
         externalDirLabel: settings.externalPluginsDir !== '' ? settings.externalPluginsDir : '默认 ~/.dsh/personas',
         timeZoneLabel: settings.timeZone !== '' ? settings.timeZone : '自动（本机时区）',
         countLabel: `${current.personas.allPersonas.length} 个`,
+        bareToolsPromptLabel: settings.bareToolsPrompt && settings.bareToolsPrompt.trim().length > 0
+          ? `已自定义（${settings.bareToolsPrompt.trim().length} 字）`
+          : '纯裸模（空）',
         cardValue: settings.showSidebarCard ? 'on' : 'off',
         widthValue: String(settings.sidebarCardWidth ?? 0),
         options: [{ label: '不使用人设', value: 'none' }, ...current.list],
@@ -314,6 +317,7 @@ export function registerDshGo(
               ['名册', { $: 'data.countLabel' }],
               ['外部目录', { $: 'data.externalDirLabel' }],
               ['时区', { $: 'data.timeZoneLabel' }],
+              ['裸模工具提示词', { $: 'data.bareToolsPromptLabel' }],
             ],
           },
           { type: 'text', text: '启用状态', tone: 'muted' },
