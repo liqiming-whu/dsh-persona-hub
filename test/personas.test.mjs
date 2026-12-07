@@ -50,10 +50,13 @@ test('bundled persona assets carry no machine-specific absolute path', () => {
     const rules = readFileSync(rulesPath, 'utf-8')
     const manifest = JSON.parse(readFileSync(join(root, dir, 'plugin.json'), 'utf-8'))
 
-    // 1. No Windows drive path, no .gemini plugin path, no workspace path.
+    // 1. No Windows drive path, no .gemini plugin path, no workspace path, no Antigravity-era wording.
     assert.ok(!/[A-Za-z]:\\/.test(rules), `${dir} must not hardcode a Windows drive path`)
     assert.ok(!rules.includes('.gemini'), `${dir} must not point at an Antigravity directory`)
     assert.ok(!rules.includes('DSH_workspace'), `${dir} must not point at an author workspace`)
+    assert.ok(!rules.includes('GEMINI.md'), `${dir} must not mention GEMINI.md`)
+    assert.ok(!rules.includes('Customizations'), `${dir} must not mention Customizations`)
+    assert.ok(!rules.includes('image-generator'), `${dir} must not mention image-generator`)
 
     // 2. The reference-image sentences must use the portable placeholders.
     assert.ok(
