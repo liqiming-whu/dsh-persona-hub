@@ -34,7 +34,7 @@
 | 裸模 · OPS-PTC (`bare-ops-ptc`) | `run_code` 一个入口，附带 OPS 的文件与终端集成 | 已启用兼容版本的 `dsh-ops`；未就绪时不会冒充普通 PTC |
 | 裸模 · 工具清单（最多 128）(`bare-tools`) | 从创造模式和本预设**都可用**的工具中挑选，直接显示为原生工具 | 需要具名工具调用、受 128 限制的模型；沿用旧裸模工具模式 ID |
 
-**工具清单。** 在「设置 → 人设控制台 → 裸模 · 工具清单」查看或修改。自动推荐只勾选当前可用的常用工具，包括 `validate_dsh_ui`；MCP、Remote、Squad 系列默认不勾，仍可手选。128 是上限，不会拿其他工具补齐。已保存的手选清单优先；手选为空表示不提供工具，不等于恢复推荐。两个 PTC 预设不走这份清单：获准工具经 `run_code` SDK 调用。
+**工具清单。** 在「设置 → 人设控制台 → 裸模 · 工具清单」查看或修改。默认清单包含 92 项，涵盖文件与终端、浏览器、图像与音视频、任务看板等工具。Windows 推荐 `pwsh`，macOS 和 Linux 推荐 `bash`。只勾选创造模式和本预设都可用的项，缺少插件时不拿其他工具补位；手选上限仍是 128 项。已保存的手选清单优先；手选为空表示不提供工具，不等于恢复推荐。两个 PTC 预设不走这份清单：获准工具经 `run_code` SDK 调用。
 
 **宿主上下文与可选提示分开。** 三种裸模与标准 / OPS 模式使用相同的工作区指令（`agent-instructions`）和时间上下文（`time-context`）。当前工作目录等运行时上下文（`runtime-context`）由宿主按会话提供，不再屏蔽，也不拼接第二份。三者都无需勾选。「设置 → 人设控制台 → 裸模提示词注入」只控制附加的人设和插件提示，三种裸模共用，默认不勾选，不影响普通会话。
 
@@ -168,11 +168,11 @@
 
 ### 1. 从本仓库安装
 
-在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.0/dsh-persona-hub-1.11.0.tgz)，无需在目标机构建。也可以用命令行安装：
+在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.1/dsh-persona-hub-1.11.1.tgz)，无需在目标机构建。也可以用命令行安装：
 
 ```powershell
 # 桌面应用（profile 名为 desktop；`dsh web` 则为 web）
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.0/dsh-persona-hub-1.11.0.tgz
+dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.1/dsh-persona-hub-1.11.1.tgz
 ```
 
 如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。

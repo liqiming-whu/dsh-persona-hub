@@ -6,23 +6,33 @@ const BRIDGE = Symbol.for('dsh-persona-hub.limitedToolSelection')
 const NAME = /^[A-Za-z0-9_-]{1,64}$/
 const legal = (name: unknown): name is string => typeof name === 'string' && NAME.test(name) && name !== 'run_code'
 
-// Use the Host OS, not the OS of the browser displaying the picker.
-export function developmentToolNames(platform: NodeJS.Platform): string[] {
+// Ordered defaults for the native picker only. The shell follows the Host, not the browser.
+export function defaultLimitedToolNames(platform: NodeJS.Platform): string[] {
   return [
-    'read', 'write', 'edit', platform === 'win32' ? 'pwsh' : 'bash', 'glob', 'grep',
-    'skill', 'plugin_manager', 'cordis_inspect_list', 'cordis_inspect_query', 'job_output',
+    'read', 'read_image', 'glob', 'grep', 'edit', 'write', platform === 'win32' ? 'pwsh' : 'bash',
+    'job_output', 'job_list', 'job_kill', 'working_directory', 'present', 'ask_user_question',
+    'todo_write', 'cordis_inspect_list', 'cordis_inspect_query', 'skill', 'web_search', 'web_fetch',
+    'codex_image_generate', 'load_workspace_dependencies', 'subagent', 'subagent_fork',
+    'send_message', 'list_agents', 'create_goal', 'get_goal', 'update_goal', 'acp_cache',
+    'acp_read_original_image', 'acp_status', 'browser_click', 'browser_close', 'browser_console',
+    'browser_navigate', 'browser_network', 'browser_press', 'browser_screenshot', 'browser_scroll',
+    'browser_snapshot', 'browser_tabs', 'browser_type', 'chatgpt_connectors_call',
+    'chatgpt_connectors_describe', 'chatgpt_connectors_search', 'codex_subscription_preferences',
+    'ffmpeg_adjust', 'ffmpeg_concat', 'ffmpeg_cut', 'ffmpeg_encode', 'ffmpeg_extract',
+    'ffmpeg_frames', 'ffmpeg_gif', 'ffmpeg_health', 'ffmpeg_probe', 'ffmpeg_storyboard',
+    'ffmpeg_subtitle', 'list_subagent_models', 'plugin_manager', 'render_ui', 'schedule_create',
+    'schedule_edit', 'schedule_list', 'schedule_view', 'search_context', 'compress', 'decompress',
+    'validate_dsh_ui', 'subagent_codex', 'task_board_create', 'task_board_get', 'task_board_manage',
+    'task_board_github_close_issue', 'task_board_github_comment', 'task_board_github_create_pr',
+    'task_board_github_get', 'task_board_github_link_pr', 'task_board_github_list',
+    'task_board_github_refresh', 'task_board_github_repositories', 'task_board_github_setup',
+    'task_board_list', 'task_board_run', 'task_board_schedule', 'task_board_set_parent',
+    'wait_agent', 'workflow', 'ops_glob', 'ops_bash', 'ops_grep', 'ops_inspect_local_file',
+    'ops_status',
   ]
 }
 
-// Automatic mode uses only these common tools, in order, when present on both sides.
-// Other candidates (including MCP, remote and squad tools) remain available to hand-pick.
-const COMMON_TOOLS = [
-  ...developmentToolNames(process.platform),
-  'ops_inspect_local_file', 'read_image', 'ops_glob', 'ops_grep', 'apply_patch', 'ops_bash', 'pwsh_persistent',
-  'job_list', 'job_kill', 'working_directory', 'present', 'ask_user_question', 'todo_write', 'ops_discover_tools',
-  'ops_status', 'web_search', 'web_fetch', 'codex_image_generate', 'load_workspace_dependencies',
-  'subagent', 'subagent_fork', 'send_message', 'list_agents', 'create_goal', 'get_goal', 'update_goal', 'validate_dsh_ui',
-]
+const COMMON_TOOLS = defaultLimitedToolNames(process.platform)
 
 // Only these documented, public OPS Native names can supplement a cold scope.
 // Do not union agents' tools: MCP activations and third-party discovery tools

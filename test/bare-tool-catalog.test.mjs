@@ -4,18 +4,22 @@ import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { apply, Config } from '../lib/index.js'
+import { defaultLimitedToolNames } from '../src/bare-tool-catalog.ts'
 
 const bridge = Symbol.for('dsh-persona-hub.limitedToolSelection')
 const target = 'bare-tools', source = 'cordis'
 const deck = Array.from({ length: 140 }, (_, i) => `aaa_${i}`)
-const development = ['read', 'write', 'edit', process.platform === 'win32' ? 'pwsh' : 'bash', 'glob', 'grep',
-  'skill', 'plugin_manager', 'cordis_inspect_list', 'cordis_inspect_query', 'job_output']
+const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
+const expectedDefaults = ['read', 'read_image', 'glob', 'grep', 'edit', 'write', shell, 'job_output',
+  'working_directory', 'cordis_inspect_list', 'cordis_inspect_query', 'skill', 'acp_cache', 'browser_tabs',
+  'chatgpt_connectors_search', 'ffmpeg_probe', 'plugin_manager', 'render_ui', 'validate_dsh_ui',
+  'task_board_run', 'workflow', 'ops_bash']
 const optIn = ['mcp__windows__click', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
-  'remote_list_hosts', 'squad_member_add', 'squads_list', 'custom_tool']
-const both = [...deck, ...development, 'read_image', 'working_directory', 'validate_dsh_ui', ...optIn]
-const expectedDefaults = [...development, 'read_image', 'ops_bash', 'working_directory', 'validate_dsh_ui']
+  'remote_list_hosts', 'squad_member_add', 'squads_list', 'custom_tool', 'pwsh_persistent', 'apply_patch', 'ops_discover_tools']
+// Register in reverse preference order. ops_bash comes only from verified live OPS.
+const both = [...deck, ...expectedDefaults.filter(n => n !== 'ops_bash').reverse(), ...optIn]
 
-async function host(t, { selection = null, old = false, waitForAcquire } = {}) {
+async function host(t, { selection = null, old = false, waitForAcquire, candidates = both } = {}) {
   const root = new Context(), ownerEntry = {}, routes = new Map(), scopes = new Map()
   const agents = [source, target, 'standard'].map(id => ({ ctx: { preset: id } }))
   const definitions = new Map([
@@ -23,8 +27,8 @@ async function host(t, { selection = null, old = false, waitForAcquire } = {}) {
     [agents[1], ['ops_bash', 'private_target', 'ops_private_creator']],
   ])
   const add = (preset, names) => { const key = {}; scopes.set(preset, key); definitions.set(key, names) }
-  add(source, [...both, 'only_creator', 'run_code', 'illegal name'])
-  add(target, [...both, 'only_target', 'run_code', 'illegal name'])
+  add(source, [...candidates, 'only_creator', 'run_code', 'illegal name'])
+  add(target, [...candidates, 'only_target', 'run_code', 'illegal name'])
   const opened = [], closed = []
   let stored = { activePersona: 'none', bareToolsPrompt: 'keep me', limitedToolSelection: selection }
   let config = Config(stored)
@@ -89,6 +93,21 @@ test('Creator-only cold catalog, verified public OPS, first-step readiness, cura
   assert.deepEqual(h.reader(), [])
   assert.equal(new Set(h.closed).size, h.opened.length)
   assert.equal(h.closed.length, h.opened.length, 'each lease must be released exactly once')
+})
+
+test('full catalog restores the ordered 92 defaults; only the shell varies by Host', async t => {
+  const windows = defaultLimitedToolNames('win32')
+  assert.equal(windows.length, 92); assert.equal(new Set(windows).size, 92)
+  assert.ok(windows.includes('pwsh')); assert.ok(!windows.includes('bash'))
+  for (const platform of ['linux', 'darwin']) {
+    assert.deepEqual(defaultLimitedToolNames(platform), windows.map(n => n === 'pwsh' ? 'bash' : n))
+  }
+  const defaults = defaultLimitedToolNames(process.platform)
+  const h = await host(t, { selection: [], candidates: [...defaults].reverse().concat(optIn) })
+  assert.deepEqual((await h.request()).value.recommended, defaults)
+  assert.deepEqual(h.reader(), [])
+  await h.request({ selected: null })
+  assert.deepEqual(h.reader(), defaults)
 })
 
 test('serialized, independent selection: 128 / none / automatic; invalid posts do not change state', async t => {
