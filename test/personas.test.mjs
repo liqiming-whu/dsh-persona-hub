@@ -240,6 +240,39 @@ test('computePersonaStatusBadge evaluates declarative manifest schedules, time z
   )
 })
 
+function badgeOn(rule, date) {
+  const manifest = { statusBadge: {
+    default: { text: 'off' },
+    schedules: [{ ...rule, text: '{day}/{totalDays} ({startDay}-{endDay})' }],
+  } }
+  return computePersonaStatusBadge('sample-persona', 'realistic', manifest, new Date(`${date}T12:00:00Z`), 'UTC').text
+}
+
+test('schedules clamp their end to the actual month length, including a wrapped end', () => {
+  const feb = { month: 2, startDay: 27, endDay: 31 }
+  assert.equal(badgeOn(feb, '2026-02-28'), '2/2 (27-28)')
+  assert.equal(badgeOn(feb, '2026-03-01'), 'off')
+  assert.equal(badgeOn(feb, '2028-02-29'), '3/3 (27-29)')
+  const janToFeb = { month: 1, startDay: 31, endDay: 30 }
+  assert.equal(badgeOn(janToFeb, '2026-01-31'), '1/29 (31-28)')
+  assert.equal(badgeOn(janToFeb, '2026-02-28'), '29/29 (31-28)')
+  assert.equal(badgeOn(janToFeb, '2026-03-01'), 'off')
+  assert.equal(badgeOn(janToFeb, '2028-02-29'), '30/30 (31-29)')
+})
+
+test('wrapped schedules need a real starting day in their starting month and year', () => {
+  const leapDay = { month: 2, startDay: 29, endDay: 2 }
+  assert.equal(badgeOn(leapDay, '2026-03-01'), 'off')
+  assert.equal(badgeOn(leapDay, '2028-02-29'), '1/3 (29-2)')
+  assert.equal(badgeOn(leapDay, '2028-03-02'), '3/3 (29-2)')
+  assert.equal(badgeOn(leapDay, '2028-03-03'), 'off')
+  assert.equal(badgeOn({ startDay: 31, endDay: 2 }, '2026-05-01'), 'off')
+  const newYear = { month: 12, startDay: 31, endDay: 2 }
+  assert.equal(badgeOn(newYear, '2026-12-31'), '1/3 (31-2)')
+  assert.equal(badgeOn(newYear, '2027-01-02'), '3/3 (31-2)')
+  assert.equal(badgeOn(newYear, '2027-02-01'), 'off')
+})
+
 test('discoverPersonas applies external manifest statusBadge using provided time and timeZone', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-persona-badge-'))
   try {
@@ -252,15 +285,17 @@ test('discoverPersonas applies external manifest statusBadge using provided time
         name: 'sample-external-persona',
         displayName: 'Sample External',
         statusBadge: {
-          default: { tone: 'amber', text: 'Default online' },
-          schedules: [{ startDay: 14, endDay: 20, tone: 'rose', text: 'Active day {day}/{totalDays}' }],
+          default: { tone: 'amber', text: 'Default online', secondaryText: 'Secondary online' },
+          schedules: [{ startDay: 14, endDay: 20, tone: 'rose', text: 'Active day {day}/{totalDays}', secondaryText: 'Secondary day {day}' }],
         },
       }),
       'utf-8',
     )
 
+    writeFileSync(join(dir, 'realistic.jpg'), '')
     const extSettings = {
       ...settings,
+      preferredImageMode: 'secondary',
       scanExternalDirs: true,
       externalPluginsDir: root,
       timeZone: 'Asia/Shanghai',
@@ -272,6 +307,13 @@ test('discoverPersonas applies external manifest statusBadge using provided time
     const normalSnap = discoverPersonas(extSettings, new Date('2026-12-12T10:00:00+08:00'))
     const normalItem = normalSnap.allPersonas.find(p => p.id === 'sample-external-persona')
     assert.deepEqual(normalItem?.badge, { tone: 'amber', text: 'Default online' })
+    assert.equal(normalItem.secondaryUrl, null)
+
+    writeFileSync(join(dir, 'secondary.jpg'), '')
+    const findBadge = date => discoverPersonas(extSettings, new Date(date)).allPersonas
+      .find(p => p.id === 'sample-external-persona')?.badge
+    assert.deepEqual(findBadge('2026-12-16T10:00:00+08:00'), { tone: 'rose', text: 'Secondary day 3' })
+    assert.deepEqual(findBadge('2026-12-12T10:00:00+08:00'), { tone: 'amber', text: 'Secondary online' })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

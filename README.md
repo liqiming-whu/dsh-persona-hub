@@ -81,6 +81,8 @@
 6. **会话与上下文负载**：当前模型、提问轮数、生图调用次数、上下文占用进度条。
 7. **时间来源徽标**：显示当前时间由「环境上下文」还是「内置兜底」提供（见下）。
 
+**人设状态徽标（1.11.2）**：可在 `plugin.json` 的 `statusBadge.schedules` 声明日期范围；`startDay > endDay` 表示跨到下个月，`month` 指起始月。起始日不存在时跳过本次排期；结束日超出月末则截到实际末日。比如二月 27–31 日，平年 28 日显示 `{day}/{totalDays}` 为 `2/2`，`{endDay}` 为 `28`。仅当选择第二参考图且该人设确有第二张图时使用 `secondaryText`，否则使用 `text`。
+
 ---
 
 ## 🎭 内置角色双形象
@@ -168,22 +170,17 @@
 
 ### 1. 从本仓库安装
 
-在 DSH 的「插件 → 添加插件」中粘贴 [Release 安装包链接](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.1/dsh-persona-hub-1.11.1.tgz)，无需在目标机构建。也可以用命令行安装：
+安装公开版本时，从 [Releases](https://github.com/liqiming-whu/dsh-persona-hub/releases) 复制已有 `.tgz` 附件的链接，粘贴到 DSH 的「插件 → 添加插件」。如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。
 
-```powershell
-# 桌面应用（profile 名为 desktop；`dsh web` 则为 web）
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.11.1/dsh-persona-hub-1.11.1.tgz
-```
-
-如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。
-
-或先本地构建并打包，然后在「添加插件」中选择生成的 `.tgz`：
+当前源码版本为 **1.11.2**。要使用本版本，可在仓库根目录本地构建并打包，再在「添加插件」中选择生成的 `dsh-persona-hub-1.11.2.tgz`：
 
 ```bash
 pnpm install
 pnpm run build
 pnpm pack
 ```
+
+也可在同一目录用命令行安装本地包：`dsh plugin --profile desktop add ./dsh-persona-hub-1.11.2.tgz`（`dsh web` 使用 `web` profile）。
 
 ### 2. 首次打开
 

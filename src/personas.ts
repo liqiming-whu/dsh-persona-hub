@@ -193,42 +193,25 @@ function matchScheduleRule(
   }
 
   const { year, month, day } = date
-  if (startDay <= endDay) {
-    if (ruleMonth !== null && month !== ruleMonth) return null
-    if (day < startDay || day > endDay) return null
-    return {
-      dayIndex: day - startDay + 1,
-      totalDays: endDay - startDay + 1,
-      startDay,
-      endDay,
-    }
-  }
+  const wraps = startDay > endDay
+  const inFollowingMonth = wraps && day <= endDay
+  // Month 0 means the previous December; daysInMonth normalizes the year boundary.
+  const startMonth = inFollowingMonth ? month - 1 : month
+  if (ruleMonth !== null && ruleMonth !== (startMonth || 12)) return null
+  const startMonthLength = daysInMonth(year, startMonth)
+  if (startDay > startMonthLength) return null
 
-  // Wrap-around monthly range (e.g. 28th to 3rd of the next month).
-  if (day >= startDay) {
-    if (ruleMonth !== null && month !== ruleMonth) return null
-    const currentLen = daysInMonth(year, month)
-    return {
-      dayIndex: day - startDay + 1,
-      totalDays: Math.max(0, currentLen - startDay + 1) + endDay,
-      startDay,
-      endDay,
-    }
+  const lastDay = Math.min(endDay, wraps ? daysInMonth(year, startMonth + 1) : startMonthLength)
+  // Count both halves from the first of the starting month, regardless of today's month.
+  const position = inFollowingMonth ? startMonthLength + day : day
+  const lastPosition = wraps ? startMonthLength + lastDay : lastDay
+  if (position < startDay || position > lastPosition) return null
+  return {
+    dayIndex: position - startDay + 1,
+    totalDays: lastPosition - startDay + 1,
+    startDay,
+    endDay: lastDay,
   }
-  if (day <= endDay) {
-    const prevYear = month === 1 ? year - 1 : year
-    const prevMonth = month === 1 ? 12 : month - 1
-    if (ruleMonth !== null && prevMonth !== ruleMonth) return null
-    const prevLen = daysInMonth(prevYear, prevMonth)
-    const prevPart = Math.max(0, prevLen - startDay + 1)
-    return {
-      dayIndex: prevPart + day,
-      totalDays: prevPart + endDay,
-      startDay,
-      endDay,
-    }
-  }
-  return null
 }
 
 function formatBadgeTemplate(
@@ -440,7 +423,7 @@ function inspectPersonaDirectory(
     secondaryUrl: encodeImg(secondaryFile),
     secondaryLabel,
     secondaryPath: secondaryFile ? resolve(assetsDir, secondaryFile) : null,
-    badge: computePersonaStatusBadge(dirName, preferredImageMode, manifest, now, timeZone),
+    badge: computePersonaStatusBadge(dirName, secondaryFile ? preferredImageMode : 'realistic', manifest, now, timeZone),
     assetsDir: resolve(assetsDir),
     rulesPath: resolve(rulesPath),
   }
