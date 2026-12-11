@@ -28,9 +28,28 @@ export interface PersonaHubSettings {
   bareToolsPrompt?: string
 }
 
+export type PersonaBadgeTone = 'indigo' | 'amber' | 'rose' | 'sky' | 'emerald'
+
 export interface PersonaBadge {
-  tone: 'indigo' | 'amber' | 'rose' | 'sky' | 'emerald'
+  tone: PersonaBadgeTone
   text: string
+}
+
+export interface PersonaBadgeEntry {
+  tone?: PersonaBadgeTone
+  text: string
+  secondaryText?: string
+}
+
+export interface PersonaBadgeScheduleRule extends PersonaBadgeEntry {
+  month?: number
+  startDay: number
+  endDay: number
+}
+
+export interface PersonaStatusBadgeConfig {
+  default?: PersonaBadgeEntry
+  schedules?: PersonaBadgeScheduleRule[]
 }
 
 export interface PersonaItem {
@@ -98,10 +117,197 @@ function pickExistingFile(assetsDir: string, candidates: Array<string | null | u
   return null
 }
 
+const VALID_BADGE_TONES = new Set<PersonaBadgeTone>(['indigo', 'amber', 'rose', 'sky', 'emerald'])
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function normalizeBadgeTone(value: unknown, fallback: PersonaBadgeTone): PersonaBadgeTone {
+  return typeof value === 'string' && VALID_BADGE_TONES.has(value as PersonaBadgeTone)
+    ? (value as PersonaBadgeTone)
+    : fallback
+}
+
+function readBadgeText(entry: Record<string, unknown>, preferredImageMode: ImageMode): string {
+  const secondary = typeof entry.secondaryText === 'string' ? entry.secondaryText.trim() : ''
+  if (preferredImageMode === 'secondary' && secondary) return secondary
+  return typeof entry.text === 'string' ? entry.text.trim() : ''
+}
+
+function extractCalendarDate(
+  now: Date,
+  timeZone?: string,
+): { year: number; month: number; day: number } {
+  const trimmedZone = String(timeZone ?? '').trim()
+  if (trimmedZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: trimmedZone,
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+      }).formatToParts(now)
+      const year = Number(parts.find(part => part.type === 'year')?.value)
+      const month = Number(parts.find(part => part.type === 'month')?.value)
+      const day = Number(parts.find(part => part.type === 'day')?.value)
+      if (Number.isInteger(year) && Number.isInteger(month) && Number.isInteger(day)) {
+        return { year, month, day }
+      }
+    } catch {
+      // Fall back to local calendar date when configured timeZone is invalid.
+    }
+  }
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  }
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+function matchScheduleRule(
+  rule: Record<string, unknown>,
+  date: { year: number; month: number; day: number },
+): { dayIndex: number; totalDays: number; startDay: number; endDay: number } | null {
+  const startDay = typeof rule.startDay === 'number' ? rule.startDay : NaN
+  const endDay = typeof rule.endDay === 'number' ? rule.endDay : NaN
+  if (
+    !Number.isInteger(startDay) ||
+    !Number.isInteger(endDay) ||
+    startDay < 1 ||
+    startDay > 31 ||
+    endDay < 1 ||
+    endDay > 31
+  ) {
+    return null
+  }
+
+  const hasMonth = rule.month !== undefined && rule.month !== null
+  const ruleMonth = hasMonth ? (typeof rule.month === 'number' ? rule.month : NaN) : null
+  if (ruleMonth !== null && (!Number.isInteger(ruleMonth) || ruleMonth < 1 || ruleMonth > 12)) {
+    return null
+  }
+
+  const { year, month, day } = date
+  if (startDay <= endDay) {
+    if (ruleMonth !== null && month !== ruleMonth) return null
+    if (day < startDay || day > endDay) return null
+    return {
+      dayIndex: day - startDay + 1,
+      totalDays: endDay - startDay + 1,
+      startDay,
+      endDay,
+    }
+  }
+
+  // Wrap-around monthly range (e.g. 28th to 3rd of the next month).
+  if (day >= startDay) {
+    if (ruleMonth !== null && month !== ruleMonth) return null
+    const currentLen = daysInMonth(year, month)
+    return {
+      dayIndex: day - startDay + 1,
+      totalDays: Math.max(0, currentLen - startDay + 1) + endDay,
+      startDay,
+      endDay,
+    }
+  }
+  if (day <= endDay) {
+    const prevYear = month === 1 ? year - 1 : year
+    const prevMonth = month === 1 ? 12 : month - 1
+    if (ruleMonth !== null && prevMonth !== ruleMonth) return null
+    const prevLen = daysInMonth(prevYear, prevMonth)
+    const prevPart = Math.max(0, prevLen - startDay + 1)
+    return {
+      dayIndex: prevPart + day,
+      totalDays: prevPart + endDay,
+      startDay,
+      endDay,
+    }
+  }
+  return null
+}
+
+function formatBadgeTemplate(
+  template: string,
+  values: {
+    day?: number
+    totalDays?: number
+    startDay?: number
+    endDay?: number
+    dayOfMonth: number
+    month: number
+  },
+): string {
+  return template.replace(/\{(day|totalDays|startDay|endDay|dayOfMonth|month)\}/g, (whole, key) => {
+    const value = values[key as keyof typeof values]
+    return value === undefined ? whole : String(value)
+  })
+}
+
+function resolveManifestStatusBadge(
+  manifest: Record<string, unknown> | null | undefined,
+  preferredImageMode: ImageMode,
+  now: Date,
+  timeZone?: string,
+): PersonaBadge | null {
+  const config = manifest?.statusBadge
+  if (!isPlainObject(config)) return null
+
+  const defaultEntry = isPlainObject(config.default) ? config.default : null
+  const defaultTone = normalizeBadgeTone(defaultEntry?.tone, 'emerald')
+  const calDate = extractCalendarDate(now, timeZone)
+
+  if (Array.isArray(config.schedules)) {
+    for (const candidate of config.schedules) {
+      if (!isPlainObject(candidate)) continue
+      const matched = matchScheduleRule(candidate, calDate)
+      if (!matched) continue
+      const rawText = readBadgeText(candidate, preferredImageMode)
+      if (!rawText) continue
+      return {
+        tone: normalizeBadgeTone(candidate.tone, defaultTone),
+        text: formatBadgeTemplate(rawText, {
+          day: matched.dayIndex,
+          totalDays: matched.totalDays,
+          startDay: matched.startDay,
+          endDay: matched.endDay,
+          dayOfMonth: calDate.day,
+          month: calDate.month,
+        }),
+      }
+    }
+  }
+
+  if (defaultEntry) {
+    const defaultText = readBadgeText(defaultEntry, preferredImageMode)
+    if (defaultText) {
+      return {
+        tone: defaultTone,
+        text: formatBadgeTemplate(defaultText, {
+          dayOfMonth: calDate.day,
+          month: calDate.month,
+        }),
+      }
+    }
+  }
+
+  return null
+}
+
 export function computePersonaStatusBadge(
   dirName: string,
   preferredImageMode: ImageMode = 'realistic',
+  manifest?: Record<string, any> | null,
+  now: Date = new Date(),
+  timeZone?: string,
 ): PersonaBadge {
+  const manifestBadge = resolveManifestStatusBadge(manifest, preferredImageMode, now, timeZone)
+  if (manifestBadge) return manifestBadge
+
   if (dirName === 'hajimi-persona') {
     return {
       tone: 'indigo',
@@ -151,6 +357,8 @@ function inspectPersonaDirectory(
   source: 'builtin' | 'external',
   selection: Set<string> | string,
   preferredImageMode: ImageMode,
+  now: Date,
+  timeZone?: string,
 ): PersonaItem | null {
   const manifest = safeReadJson(manifestPath)
   if (!manifest || !existsSync(rulesPath)) return null
@@ -232,7 +440,7 @@ function inspectPersonaDirectory(
     secondaryUrl: encodeImg(secondaryFile),
     secondaryLabel,
     secondaryPath: secondaryFile ? resolve(assetsDir, secondaryFile) : null,
-    badge: computePersonaStatusBadge(dirName, preferredImageMode),
+    badge: computePersonaStatusBadge(dirName, preferredImageMode, manifest, now, timeZone),
     assetsDir: resolve(assetsDir),
     rulesPath: resolve(rulesPath),
   }
@@ -240,7 +448,7 @@ function inspectPersonaDirectory(
 
 export function discoverPersonas(
   settings: PersonaHubSettings,
-  _now: Date = new Date(),
+  now: Date = new Date(),
   sessionPersona: string | null = null,
 ): PersonasSnapshot {
   const pkgRoot = resolvePackageRoot()
@@ -264,6 +472,8 @@ export function discoverPersonas(
           'builtin',
           selection,
           settings.preferredImageMode,
+          now,
+          settings.timeZone,
         )
         if (item) byId.set(item.id, item)
       }
@@ -306,6 +516,8 @@ export function discoverPersonas(
             'external',
             selection,
             settings.preferredImageMode,
+            now,
+            settings.timeZone,
           )
           if (item) byId.set(item.id, item)
         }

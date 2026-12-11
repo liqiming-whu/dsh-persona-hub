@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
   buildPersonaSystemPrompt,
+  computePersonaStatusBadge,
   discoverPersonas,
   localizeAssetPathRefs,
   localizePersonaWording,
@@ -151,4 +153,126 @@ test('resolvePersonaAssetFile blocks path traversal and resolves real assets', (
   const valid = resolvePersonaAssetFile(settings, 'hajimi-persona', 'realistic.jpg')
   assert.ok(valid)
   assert.equal(valid.contentType, 'image/jpeg')
+})
+
+test('computePersonaStatusBadge evaluates declarative manifest schedules, time zones, and fallbacks', () => {
+  const manifest = {
+    statusBadge: {
+      default: {
+        tone: 'sky',
+        text: 'Regular mode ({month}/{dayOfMonth})',
+        secondaryText: 'Secondary mode ({month}/{dayOfMonth})',
+      },
+      schedules: [
+        {
+          month: 3,
+          startDay: 20,
+          endDay: 20,
+          tone: 'amber',
+          text: 'Annual reminder on {month}/{dayOfMonth}',
+        },
+        {
+          startDay: 5,
+          endDay: 11,
+          tone: 'rose',
+          text: 'Window day {day}/{totalDays} ({startDay}-{endDay})',
+        },
+        {
+          startDay: 28,
+          endDay: 3,
+          tone: 'indigo',
+          text: 'Wrap day {day}/{totalDays}',
+        },
+      ],
+    },
+  }
+
+  // First and last day of monthly range.
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, new Date('2026-12-05T10:00:00+08:00'), 'Asia/Shanghai'),
+    { tone: 'rose', text: 'Window day 1/7 (5-11)' },
+  )
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, new Date('2026-12-11T10:00:00+08:00'), 'Asia/Shanghai'),
+    { tone: 'rose', text: 'Window day 7/7 (5-11)' },
+  )
+
+  // Timezone boundary: 2026-12-04T18:00Z is already Dec 5 in Asia/Shanghai, still Dec 4 in UTC.
+  const boundary = new Date('2026-12-04T18:00:00Z')
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, boundary, 'Asia/Shanghai'),
+    { tone: 'rose', text: 'Window day 1/7 (5-11)' },
+  )
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, boundary, 'UTC'),
+    { tone: 'sky', text: 'Regular mode (12/4)' },
+  )
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'secondary', manifest, boundary, 'UTC'),
+    { tone: 'sky', text: 'Secondary mode (12/4)' },
+  )
+
+  // Month-scoped schedule takes priority on March 20 only.
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, new Date('2026-03-20T09:00:00+08:00'), 'Asia/Shanghai'),
+    { tone: 'amber', text: 'Annual reminder on 3/20' },
+  )
+
+  // Wrap-around monthly range across February (28 days in 2026) into March.
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, new Date('2026-02-28T09:00:00+08:00'), 'Asia/Shanghai'),
+    { tone: 'indigo', text: 'Wrap day 1/4' },
+  )
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', manifest, new Date('2026-03-02T09:00:00+08:00'), 'Asia/Shanghai'),
+    { tone: 'indigo', text: 'Wrap day 3/4' },
+  )
+
+  // Invalid config falls back gracefully.
+  assert.deepEqual(
+    computePersonaStatusBadge('sample-persona', 'realistic', {
+      statusBadge: {
+        default: { tone: 'invalid', text: '' },
+        schedules: [{ startDay: 99, endDay: 1, text: 'broken' }],
+      },
+    }),
+    { tone: 'emerald', text: '专属人设状态在线' },
+  )
+})
+
+test('discoverPersonas applies external manifest statusBadge using provided time and timeZone', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-persona-badge-'))
+  try {
+    const dir = join(root, 'sample-external-persona')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'AGENTS.md'), '# Sample External Persona\n', 'utf-8')
+    writeFileSync(
+      join(dir, 'plugin.json'),
+      JSON.stringify({
+        name: 'sample-external-persona',
+        displayName: 'Sample External',
+        statusBadge: {
+          default: { tone: 'amber', text: 'Default online' },
+          schedules: [{ startDay: 14, endDay: 20, tone: 'rose', text: 'Active day {day}/{totalDays}' }],
+        },
+      }),
+      'utf-8',
+    )
+
+    const extSettings = {
+      ...settings,
+      scanExternalDirs: true,
+      externalPluginsDir: root,
+      timeZone: 'Asia/Shanghai',
+    }
+    const activeSnap = discoverPersonas(extSettings, new Date('2026-12-16T10:00:00+08:00'))
+    const activeItem = activeSnap.allPersonas.find(p => p.id === 'sample-external-persona')
+    assert.deepEqual(activeItem?.badge, { tone: 'rose', text: 'Active day 3/7' })
+
+    const normalSnap = discoverPersonas(extSettings, new Date('2026-12-12T10:00:00+08:00'))
+    const normalItem = normalSnap.allPersonas.find(p => p.id === 'sample-external-persona')
+    assert.deepEqual(normalItem?.badge, { tone: 'amber', text: 'Default online' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
