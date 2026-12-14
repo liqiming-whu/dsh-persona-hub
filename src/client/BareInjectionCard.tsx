@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import type { DSH_TOKENS } from './HubPanel.tsx'
+import type { DSH_TOKENS } from './theme.ts'
 import {
   CONTRIBUTION_LIMIT, contributionRows, loadBareInjection, sameInjection, saveBareInjection, toggleContribution,
   type BareInjectionCatalog, type BareInjectionSelection,
@@ -44,7 +44,7 @@ export function BareInjectionCard({ theme }: { theme: typeof DSH_TOKENS }) {
     try {
       setCatalog(await saveBareInjection(draft))
       setDraft(null)
-      setNotice('已保存，三种裸模共用此选择。')
+      setNotice('已保存，工具模式和 PTC 模式共用此选择。')
     } catch (err) {
       setError('无法确认保存结果，已保留草稿。' + (err instanceof Error ? err.message : '请检查连接后重试。'))
     } finally {
@@ -62,9 +62,9 @@ export function BareInjectionCard({ theme }: { theme: typeof DSH_TOKENS }) {
       background: theme.bgCard, border: `1px solid ${theme.borderStrong}`, borderRadius: 14,
       padding: 14, display: 'grid', gap: 8, minWidth: 0, color: theme.textPrimary, fontSize: 12,
     }}>
-      <strong>裸模提示词注入 · 三种预设共用</strong>
+      <strong>裸模提示词注入 · 两种预设共用</strong>
       <div style={{ color: theme.textSecondary }}>
-        三种裸模都沿用宿主的工作区指令、运行环境和时间上下文，不用在这里勾选。下方只选择额外的人设和插件提示，默认都不选，也不改变工具权限。
+        工具模式和 PTC 模式都沿用宿主的工作区指令、运行环境和时间上下文。下方只选择额外的人设和插件提示，默认都不选，也不改变工具权限。
       </div>
       {!catalog && !error && <div role="status">正在读取注入配置…</div>}
       {catalog && selection && <>

@@ -1,5 +1,6 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react'
-import { DSH_TOKENS } from './HubPanel.tsx'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { DSH_TOKENS } from './theme.ts'
 import { barePresetLabel } from './barePresets.ts'
 import { personaLabel, postSessionPersona, useHubStatus } from './status.ts'
 
@@ -19,8 +20,9 @@ const quietButton: React.CSSProperties = {
   cursor: 'pointer',
 }
 
-export function SessionPersonaControl({ sessionId, openDetails }: {
+export function SessionPersonaControl({ sessionId, DocumentPortal, openDetails }: {
   sessionId: string
+  DocumentPortal: ReturnType<GlobalStandardProps['useDocumentPortal']>
   openDetails?: () => void
 }) {
   const { data, error, refresh } = useHubStatus(sessionId)
@@ -36,20 +38,15 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
   const bareLabel = barePresetLabel(data?.sessionPreset)
   const hasPopover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype
 
-  // The native top layer escapes DSH's clipped header and provides light-dismiss / Escape.
+  // DSH portals header overlays to the mount document. Native popovers handle light-dismiss and Escape.
   useLayoutEffect(() => {
     const panel = panelRef.current
     const trigger = triggerRef.current
-    const close = closeRef.current
-    if (!panel || !trigger || !close) return
-    // Set native attributes directly so this also works with React 18's older DOM types.
-    trigger.setAttribute('popovertarget', panel.id)
-    close.setAttribute('popovertarget', panel.id)
-    close.setAttribute('popovertargetaction', 'hide')
-    close.setAttribute('autofocus', '')
+    const view = trigger?.ownerDocument.defaultView
+    if (!panel || !trigger || !view) return
     const position = () => {
       const rect = trigger.getBoundingClientRect()
-      const viewport = document.documentElement.clientWidth
+      const viewport = trigger.ownerDocument.documentElement.clientWidth
       const width = Math.min(344, Math.max(0, viewport - 20))
       const left = Math.max(10, Math.min(rect.left, viewport - width - 10))
       const top = rect.bottom + 8
@@ -63,14 +60,12 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
     }
     const handleResize = () => { if (panel.matches(':popover-open')) position() }
     panel.addEventListener('beforetoggle', beforeToggle)
-    window.addEventListener('resize', handleResize)
-    const header = trigger.closest('header')
-    const resize = new ResizeObserver(handleResize)
-    if (header) resize.observe(header)
+    view.addEventListener('resize', handleResize)
+    const resize = new view.ResizeObserver(handleResize)
     resize.observe(trigger)
     return () => {
       panel.removeEventListener('beforetoggle', beforeToggle)
-      window.removeEventListener('resize', handleResize)
+      view.removeEventListener('resize', handleResize)
       resize.disconnect()
     }
   }, [])
@@ -112,6 +107,7 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
         title={`当前会话人设：${label}`}
         aria-haspopup={hasPopover ? 'dialog' : undefined}
         aria-controls={hasPopover ? id : undefined}
+        popoverTarget={hasPopover ? id : undefined}
         onClick={hasPopover ? undefined : openDetails}
         disabled={!hasPopover && !openDetails}
         style={{
@@ -129,11 +125,12 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
           <path d="m2.3 3.7 2.7 2.7 2.7-2.7" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {hasPopover && (
+      {hasPopover && <DocumentPortal>
         <div
           ref={panelRef}
           id={id}
-          {...{ popover: 'auto' }}
+          popover="auto"
+          onToggle={event => { if (event.newState === 'open') closeRef.current?.focus({ preventScroll: true }) }}
           role="dialog"
           aria-labelledby={`${id}-title`}
           data-dsh-part="session-persona-popover"
@@ -141,7 +138,7 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
             boxSizing: 'border-box', position: 'fixed', inset: 'auto', margin: 0,
             background: DSH_TOKENS.bgBase, color: DSH_TOKENS.textPrimary,
             border: `1px solid ${DSH_TOKENS.borderStrong}`, borderRadius: 12,
-            padding: 12, boxShadow: '0 10px 32px rgb(0 0 0 / 24%)',
+            padding: 12, boxShadow: `0 10px 32px ${DSH_TOKENS.borderStrong}`,
             lineHeight: 1.45, fontSize: 12, overflow: 'auto', overscrollBehavior: 'contain',
           }}
         >
@@ -150,6 +147,8 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
             <button
               ref={closeRef}
               type="button"
+              popoverTarget={id}
+              popoverTargetAction="hide"
               aria-label="关闭人设面板"
               style={{ ...quietButton, padding: '1px 7px' }}
             >×</button>
@@ -214,7 +213,7 @@ export function SessionPersonaControl({ sessionId, openDetails }: {
             </div>
           )}
         </div>
-      )}
+      </DocumentPortal>}
     </>
   )
 }

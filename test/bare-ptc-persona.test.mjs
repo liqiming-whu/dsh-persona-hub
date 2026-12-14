@@ -1,88 +1,111 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { SystemPrompt, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as native from '@deepseek-ai/dsh-tool-registry-native'
+import * as ptc from '@deepseek-ai/dsh-tool-registry-ptc'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import * as persona from '../src/bare-tools-persona.ts'
+import { mountPrompt } from './prompt-service.mjs'
 
-const require = createRequire(import.meta.url)
-const fromPrompt = createRequire(require.resolve('@deepseek-ai/dsh-system-prompt'))
-const { createScope } = await import(pathToFileURL(fromPrompt.resolve('@deepseek-ai/dsh-scope')).href)
-const guide = 'dsh-ops:repository-tooling:mode-ptc'
-const wire = { name: 'run_code', description: 'Test transport', parameters: { type: 'object' } }
-
-// Exercises the real scoped prompt registry and waterfall; tool declarations are
-// fixtures, not a model request or a claim that a worker executed a program.
-test('each bare mode keeps only its own persona and real scoped PTC sections', async t => {
+// Use real RC1 roots and step declarations. Only the runtime providing the
+// SDK's language/format is a fixture: no model request or program execution.
+async function host(t) {
   const root = new Context()
-  const prompt = root.plugin(SystemPrompt)
-  await prompt.await()
-  t.after(() => prompt.dispose())
-  root.systemPrompt.section({ name: 'default:instructions', order: 1, text: 'Global default' })
-  root.systemPrompt.context({ name: 'optional:cwd', order: 1, text: 'Optional cwd' })
+  const prompt = await mountPrompt(root)
+  const tools = root.plugin(ToolsService)
+  await tools.await()
+  root.provide('ptcRuntime', { language: 'typescript', programFormat: 'function-body' })
+  const systemPrompt = root.get('systemPrompt')
+  const registry = root.get('tools')
+  const scopes = []
+  t.after(async () => {
+    for (const scope of scopes) await scope.dispose()
+    await tools.dispose()
+    await prompt.dispose()
+  })
+  async function create(mode, text = `${mode}: {{literal}}`) {
+    const agent = { id: mode }
+    const scope = createScope(root, agent)
+    scopes.push(scope)
+    // Even legacy complete:true must not displace the registry's guidance.
+    if (mode !== 'standard') await scope.ctx.plugin(persona, { mode, text, complete: true }).await()
+    await scope.ctx.plugin(mode === 'ptc' ? ptc : native).await()
+    const view = () => systemPrompt.assemble({ scope: agent, agent, toolStep: ToolStep.capture(registry, agent) })
+    return { ctx: scope.ctx, agent, view }
+  }
+  return { root, systemPrompt, registry, create }
+}
+
+test('each bare mode keeps only its own persona and real scoped PTC sections', async t => {
+  const { root, systemPrompt, registry, create } = await host(t)
+  systemPrompt.section({ name: 'default:instructions', order: 1, text: 'Global default' })
+  systemPrompt.context({ name: 'optional:cwd', order: 1, text: 'Optional cwd' })
+  registry.register({
+    name: 'registered_tool', description: 'Example binding', parameters: { type: 'object' },
+    output: { schema: { type: 'string' }, render: () => [] },
+    guidance: { order: 'TOOL_READ', text: 'Ordinary tool hints' },
+    async execute() { throw new Error('Unexpected execution') },
+  })
   root.on('system-prompt/assemble', async (_input, _context, next) => {
     const result = await next()
-    return { ...result, sections: [...result.sections, { name: 'plugin:noise', text: 'Late global rule' }] }
+    // Downstream in-place edits cannot replace the custom text or registered SDK.
+    for (const section of result.sections) {
+      if (['deployment:persona', 'tools:sdk'].includes(section.name)) section.text = 'Late substitution'
+    }
+    result.sections.push({ name: 'plugin:noise', order: 2, text: 'Late global rule' })
+    return result
   })
-
-  const agents = {}
-  for (const mode of ['standard', 'limited', 'ptc', 'ops-ptc']) {
-    const key = { mode }
-    const scope = createScope(root, key)
-    t.after(() => scope.dispose())
-    agents[mode] = key
-    if (mode === 'standard') continue
-    const ptc = mode !== 'limited'
-    const rows = ptc ? [
-      ['tools:ptc-only', 'Use only run_code'], ['tools:sdk', `SDK for ${mode}`],
-      [guide, 'OPS directory'], [`${guide}:2`, 'Additional OPS binding'],
-      [`${guide}:arbitrary`, 'Not an OPS binding'], ['tools:other', 'Unrelated tool protocol'],
-    ] : []
-    for (const [index, [name, text]] of rows.entries()) scope.ctx.get('systemPrompt').section({ name, order: 10 + index, text })
-    scope.ctx.get('systemPrompt').tools(() => ({ schemas: ptc ? [wire] : [] }))
-    // Simulate a legacy caller still passing complete:true. It must not
-    // overwrite the PTC-only marker *after* the Host has run the waterfall.
-    const fiber = scope.ctx.plugin(persona, { ...(mode === 'limited' ? {} : { mode }), text: `${mode}: {{literal}}`, complete: true })
-    await fiber.await()
-  }
-
-  for (const mode of Object.keys(agents)) {
-    const view = await root.systemPrompt.assemble({ scope: agents[mode] })
-    const names = view.sections.map(section => section.name)
-    const text = renderPrompt(view)
-    if (mode === 'standard') {
-      assert.ok(names.includes('default:instructions') && names.includes('plugin:noise'))
-      assert.ok(!names.includes('deployment:persona') && !names.includes('tools:sdk'))
-      assert.ok(view.contexts.some(entry => entry.text === 'Optional cwd'))
-      continue
-    }
-    assert.ok(text.includes(`${mode}: {{literal}}`), 'user text must not be interpolated')
-    assert.ok(view.contexts.some(entry => entry.text === 'Optional cwd'), `${mode} inherits optional runtime context`)
-    assert.deepEqual(names, [
-      'deployment:persona', ...(mode === 'limited' ? [] : ['tools:ptc-only', 'tools:sdk']),
-      ...(mode === 'ops-ptc' ? [guide, `${guide}:2`] : []),
-    ])
-    if (mode !== 'limited') {
-      assert.equal(view.sections.find(s => s.name === 'tools:sdk')?.text, `SDK for ${mode}`)
-      assert.deepEqual(view.tools.map(tool => tool.name), ['run_code'])
-    }
-  }
+  const [standard, limited, program] = await Promise.all(['standard', 'limited', 'ptc'].map(mode => create(mode)))
+  const [normal, direct, sdk] = await Promise.all([standard.view(), limited.view(), program.view()])
+  assert.match(renderPrompt(normal), /Global default/)
+  assert.match(renderPrompt(normal), /Late global rule/)
+  assert.match(renderPrompt(normal), /Ordinary tool hints/)
+  assert.ok(!normal.sections.some(s => s.name === 'deployment:persona' || s.name === 'tools:sdk'))
+  assert.deepEqual(direct.sections.map(s => s.name), ['deployment:persona'])
+  assert.deepEqual(direct.tools.map(tool => tool.name), ['registered_tool'])
+  assert.equal(renderPrompt(direct), 'limited: {{literal}}')
+  assert.deepEqual(sdk.sections.map(s => s.name), ['deployment:persona', 'tools:ptc-only', 'tools:sdk'])
+  assert.deepEqual(sdk.tools.map(tool => tool.name), ['run_code'])
+  assert.equal(sdk.sections[0].text, 'ptc: {{literal}}')
+  assert.match(sdk.sections[1].text, /run_code/)
+  assert.match(sdk.sections[2].text, /registered_tool/)
+  assert.doesNotMatch(renderPrompt(sdk), /Late substitution|Global default|Ordinary tool hints/)
+  for (const view of [normal, direct, sdk]) assert.ok(view.contexts.some(entry => entry.text === 'Optional cwd'))
 })
 
-test('a missing PTC marker is not fabricated and a stray SDK is not presented as active', async t => {
-  const root = new Context()
-  const prompt = root.plugin(SystemPrompt)
-  await prompt.await()
-  const key = {}
-  const scope = createScope(root, key)
-  t.after(async () => { await scope.dispose(); await prompt.dispose() })
-  scope.ctx.get('systemPrompt').section({ name: 'tools:sdk', order: 10, text: 'Stray SDK' })
-  scope.ctx.get('systemPrompt').section({ name: 'tools:ptc-only', order: 9, text: '  ' })
-  scope.ctx.get('systemPrompt').section({ name: guide, order: 11, text: 'Inactive OPS' })
-  await scope.ctx.plugin(persona, { mode: 'ops-ptc', text: '' }).await()
-  const view = await root.systemPrompt.assemble({ scope: key })
-  assert.deepEqual(view.sections.map(s => s.name), ['deployment:persona'])
-  assert.equal(renderPrompt(view), '')
-  assert.deepEqual(view.tools, [])
+test('no active PTC step or marker means no technical text, even with a stray SDK', async t => {
+  const { systemPrompt, create } = await host(t)
+  const { ctx, agent, view } = await create('ptc', '')
+  const preview = await systemPrompt.assemble({ scope: agent })
+  assert.deepEqual(preview.sections.map(s => s.name), ['deployment:persona'])
+  const scoped = ctx.get('systemPrompt')
+  scoped.section({ name: 'tools:sdk', order: 10, text: 'Stray SDK' })
+  scoped.section({ name: 'tools:ptc-only', order: 9, text: '  ' })
+  const inactive = await view()
+  assert.deepEqual(inactive.sections.map(s => s.name), ['deployment:persona'])
+  assert.equal(renderPrompt(inactive), '')
+  assert.deepEqual(inactive.tools.map(tool => tool.name), ['run_code'])
+})
+
+test('bare scopes preserve the Host plan policy and its active and exit notices only when supplied', async t => {
+  const { systemPrompt, create } = await host(t)
+  const order = systemPrompt.getSectionOrder('PLAN_POLICY')
+  const plan = new Map()
+  systemPrompt.section({ name: 'plan:policy', order, text: c => plan.has(c.agent) ? 'Conditional plan policy' : '' })
+  systemPrompt.section({ name: 'plan:status', order: order + 1, replacement: '', text: c => plan.get(c.agent) ?? '' })
+  systemPrompt.section({ name: 'plan:other', order: order + 2, text: 'Unrelated rule' })
+  for (const mode of ['limited', 'ptc']) {
+    const { agent, view } = await create(mode)
+    const planSections = async () => (await view()).sections.filter(s => s.name.startsWith('plan:'))
+    assert.deepEqual(await planSections(), [])
+    plan.set(agent, 'Plan mode is active.')
+    assert.deepEqual((await planSections()).map(s => s.text), ['Conditional plan policy', 'Plan mode is active.'])
+    plan.set(agent, 'Plan mode is inactive.')
+    const exited = await planSections()
+    assert.equal(exited[1].replacement, '')
+    assert.equal(exited[1].text, 'Plan mode is inactive.')
+  }
 })

@@ -1,64 +1,12 @@
 import React, { useEffect, useState } from 'react'
+import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ImageMode, PersonaItem, PersonasSnapshot, TimeFallbackMode, UsageTelemetry } from '../index.ts'
 import { BareToolsPromptCard } from './BareToolsPromptCard.tsx'
 import { BareToolListCard } from './BareToolListCard.tsx'
 import { BareInjectionCard } from './BareInjectionCard.tsx'
 import { barePresetLabel } from './barePresets.ts'
 import { personaLabel, postHubSwitch, postSessionPersona, useHubStatus } from './status.ts'
-
-/**
- * Official DSH theme tokens (verified via Theme.listTokens):
- * --dsw-alias-label-primary: Primary text color
- * --dsw-alias-label-secondary: Secondary text color
- * --dsw-alias-label-tertiary: Tertiary muted text color
- * --dsw-alias-bg-base: Base background
- * --dsw-alias-bg-layer-1: Primary card surface
- * --dsw-alias-bg-layer-2: Secondary nested surface
- * --dsw-alias-bg-overlay: Overlay / popover surface
- * --dsw-alias-border-l1 / --dsw-alias-border-l2: Theme borders
- * --dsw-alias-brand-primary: Brand accent color
- */
-export const DSH_TOKENS = {
-  textPrimary: 'var(--dsw-alias-label-primary, #f1f5f9)',
-  textSecondary: 'var(--dsw-alias-label-secondary, #cbd5e1)',
-  textTertiary: 'var(--dsw-alias-label-tertiary, #94a3b8)',
-  bgBase: 'var(--dsh-dream-skin-modal-base, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #0f172a)))',
-  bgCard: 'var(--dsw-alias-bg-layer-1, rgba(30, 41, 59, 0.75))',
-  bgSurface: 'var(--dsw-alias-bg-layer-2, rgba(51, 65, 85, 0.55))',
-  borderSubtle: 'var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.2))',
-  borderStrong: 'var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.32))',
-  brand: 'var(--dsw-alias-brand-primary, #6366f1)',
-  brandSoft: 'var(--dsw-alias-brand-primary-soft, rgba(99, 102, 241, 0.16))',
-  hoverBg: 'var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.12))',
-}
-
-const TONE_STYLES: Record<string, { bg: string; color: string; border: string }> = {
-  indigo: {
-    bg: 'color-mix(in srgb, #6366f1 18%, transparent)',
-    color: 'color-mix(in srgb, #6366f1 55%, var(--dsw-alias-label-primary, #e0e7ff))',
-    border: 'color-mix(in srgb, #6366f1 42%, transparent)',
-  },
-  amber: {
-    bg: 'color-mix(in srgb, #f59e0b 18%, transparent)',
-    color: 'color-mix(in srgb, #f59e0b 65%, var(--dsw-alias-label-primary, #fef3c7))',
-    border: 'color-mix(in srgb, #f59e0b 42%, transparent)',
-  },
-  rose: {
-    bg: 'color-mix(in srgb, #f43f5e 18%, transparent)',
-    color: 'color-mix(in srgb, #f43f5e 62%, var(--dsw-alias-label-primary, #ffe4e6))',
-    border: 'color-mix(in srgb, #f43f5e 42%, transparent)',
-  },
-  sky: {
-    bg: 'color-mix(in srgb, #0ea5e9 18%, transparent)',
-    color: 'color-mix(in srgb, #0ea5e9 65%, var(--dsw-alias-label-primary, #e0f2fe))',
-    border: 'color-mix(in srgb, #0ea5e9 42%, transparent)',
-  },
-  emerald: {
-    bg: 'color-mix(in srgb, #10b981 18%, transparent)',
-    color: 'color-mix(in srgb, #10b981 65%, var(--dsw-alias-label-primary, #d1fae5))',
-    border: 'color-mix(in srgb, #10b981 42%, transparent)',
-  },
-}
+import { DSH_TOKENS, TONE_STYLES } from './theme.ts'
 
 function formatTokens(n: number): string {
   if (!n || n <= 0) return '0'
@@ -80,7 +28,7 @@ const ENVIRONMENT_LABELS: Record<string, string> = {
 
 export interface HubPanelProps {
   sessionId?: string
-  inputActions?: { captureInsertion(): unknown; insertText(text: string, anchor: unknown): boolean }
+  inputActions?: Pick<InputActions, 'captureInsertion' | 'insertText'>
   compact?: boolean
   showAdvancedConfig?: boolean
 }
@@ -155,7 +103,7 @@ export function HubPanel({
 
   const handlePromptClick = async (promptText: string) => {
     try {
-      if (inputActions?.captureInsertion && inputActions.insertText?.(promptText, inputActions.captureInsertion())) {
+      if (inputActions?.insertText(promptText, inputActions.captureInsertion())) {
         void navigator.clipboard?.writeText(promptText).catch(() => {})
         showToast('已填入当前会话输入框 ✨')
         return
@@ -221,7 +169,7 @@ export function HubPanel({
     borderRadius: 14,
     padding: 14,
     color: DSH_TOKENS.textPrimary,
-    boxShadow: '0 2px 12px rgba(0, 0, 0, 0.08)',
+    boxShadow: `0 2px 12px ${DSH_TOKENS.borderSubtle}`,
   }
 
   const surfaceStyle: React.CSSProperties = {
@@ -232,7 +180,7 @@ export function HubPanel({
   }
 
   const pct = usage.contextLoadPct || 0
-  const barColor = pct >= 85 ? '#f43f5e' : pct >= 60 ? '#f59e0b' : '#10b981'
+  const barColor = pct >= 85 ? DSH_TOKENS.error : pct >= 60 ? DSH_TOKENS.warn : DSH_TOKENS.success
 
   return (
     <div
@@ -309,8 +257,7 @@ export function HubPanel({
                 width: 7,
                 height: 7,
                 borderRadius: '50%',
-                background: '#10b981',
-                boxShadow: '0 0 6px #10b981',
+                background: statusError ? DSH_TOKENS.error : statusData ? DSH_TOKENS.success : DSH_TOKENS.textTertiary,
               }}
             />
             <span style={{ color: DSH_TOKENS.textPrimary }}>{syncLabel}</span>
@@ -376,7 +323,7 @@ export function HubPanel({
             }}
           >
             {personasData.mode === 'none'
-              ? '未激活人设 · 标准模式'
+              ? '未启用人设'
               : personasData.mode === 'single'
                 ? `当前启用：${defaultActive?.displayName.split(' ')[0]}`
                 : `${personasData.activeCount} 个人设同时启用`}
@@ -415,10 +362,10 @@ export function HubPanel({
             <div style={{ fontSize: 24, lineHeight: 1 }}>🌟</div>
             <div>
               <div style={{ fontWeight: 700, marginBottom: 3, color: DSH_TOKENS.textPrimary }}>
-                当前未激活任何专属人设插件（默认助手模式）
+                当前未启用人设
               </div>
               <div style={{ fontSize: 12, color: DSH_TOKENS.textSecondary }}>
-                目前以 DSH 标准助手身份运行中。可以在下方「已安装人设图鉴」预览并启用人设。
+                可以在下方「已安装人设图鉴」预览并启用人设。切换人设不会更改会话预设。
               </div>
             </div>
           </div>
@@ -620,7 +567,7 @@ export function HubPanel({
                     maxHeight: compact ? 340 : 400,
                     borderRadius: 14,
                     border: `1px solid ${DSH_TOKENS.borderStrong}`,
-                    boxShadow: '0 6px 20px rgba(0, 0, 0, 0.14)',
+                    boxShadow: `0 6px 20px ${DSH_TOKENS.borderSubtle}`,
                     display: 'block',
                   }}
                 />
@@ -690,7 +637,7 @@ export function HubPanel({
                 cursor: 'pointer',
               }}
             >
-              切回标准助手
+              停用人设
             </button>
           )}
         </div>
@@ -1021,8 +968,8 @@ export function HubPanel({
                 style={{
                   fontSize: 12,
                   padding: '6px',
-                  background: 'rgba(244, 63, 94, 0.1)',
-                  color: '#f43f5e',
+                  background: TONE_STYLES.rose.bg,
+                  color: TONE_STYLES.rose.color,
                   border: 'none',
                   borderRadius: 4,
                   cursor: 'pointer',
@@ -1154,18 +1101,20 @@ export function HubPanel({
       {/* Toast Notification */}
       {toastMsg && (
         <div
+          role="status"
           style={{
             position: 'fixed',
             bottom: 20,
             left: '50%',
             transform: 'translateX(-50%)',
-            background: '#10b981',
-            color: '#ffffff',
+            background: DSH_TOKENS.bgBase,
+            color: DSH_TOKENS.textPrimary,
+            border: `1px solid ${DSH_TOKENS.borderStrong}`,
             padding: '7px 16px',
             borderRadius: 999,
             fontSize: 12.5,
             fontWeight: 600,
-            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.25)',
+            boxShadow: `0 4px 14px ${DSH_TOKENS.borderStrong}`,
             zIndex: 9999,
             pointerEvents: 'none',
           }}

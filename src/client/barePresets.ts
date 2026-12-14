@@ -1,7 +1,6 @@
 const labels = {
-  'bare-tools': '裸模 · 工具清单（最多 128）',
-  'bare-ptc': '裸模 · PTC',
-  'bare-ops-ptc': '裸模 · OPS-PTC',
+  'bare-tools': '裸模 · 工具模式',
+  'bare-ptc': '裸模 · PTC 模式',
 } as const
 
 export function barePresetLabel(id?: string | null): string | null {

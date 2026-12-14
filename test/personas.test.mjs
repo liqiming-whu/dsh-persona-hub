@@ -146,6 +146,97 @@ test('buildPersonaSystemPrompt rewrites paths and adapts DSH image generation to
   }
 })
 
+// Check the injected rules separately: bundled AGENTS.md files also describe image fallback.
+function imageRules(options) {
+  const prompt = buildPersonaSystemPrompt({ ...settings, ...options })
+  const start = prompt.indexOf('## DSH (DeepSeek Harness) 平台环境与生图适配规则')
+  assert.notEqual(start, -1)
+  return prompt.slice(start)
+}
+
+function preferredPath(rules) {
+  return rules.match(/当前优先使用的参考图路径.*?`([^`]+)`/)?.[1]
+}
+
+test('bundled alternate appearances select exactly one reference in either mode', () => {
+  for (const persona of discoverPersonas(settings).allPersonas) {
+    for (const mode of ['realistic', 'secondary']) {
+      const rules = imageRules({ activePersona: persona.id, preferredImageMode: mode })
+      assert.equal(preferredPath(rules), mode === 'secondary' ? persona.secondaryPath : persona.realisticPath)
+      assert.match(rules, /替代形象参考图/)
+      assert.match(rules, /用户当次.*优先/)
+      assert.match(rules, /只读取并传入.*选定.*不得混用/)
+      assert.doesNotMatch(rules, /辅助参考图|一并读取两张|可同时读取/)
+    }
+  }
+})
+
+function externalImages(t, files) {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-persona-images-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const id = 'image-rules-test-persona'
+  const dir = join(root, id)
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ name: id }))
+  writeFileSync(join(dir, 'AGENTS.md'), '文字外貌：短发。\n{{REALISTIC_IMAGE_PATH}}\n{{SECONDARY_IMAGE_PATH}}')
+  for (const file of files) writeFileSync(join(dir, file), '')
+  return { activePersona: id, scanExternalDirs: true, externalPluginsDir: root }
+}
+
+test('a same-appearance auxiliary reference can supplement either selected image', t => {
+  const options = externalImages(t, ['realistic.jpg', 'secondary.jpg'])
+  for (const mode of ['realistic', 'secondary']) {
+    const rules = imageRules({ ...options, preferredImageMode: mode })
+    assert.equal(preferredPath(rules), join(options.externalPluginsDir, options.activePersona, `${mode}.jpg`))
+    assert.match(rules, /辅助参考图/)
+    assert.match(rules, /可同时读取并传入两张/)
+    assert.doesNotMatch(rules, /替代形象参考图|不得混用/)
+  }
+})
+
+test('an unclassified second image is not permission to mix appearances', t => {
+  const rules = imageRules(externalImages(t, ['logo.jpg', 'realistic.jpg', 'portrait.webp']))
+  assert.match(rules, /替代形象参考图.*portrait\.webp/)
+  assert.match(rules, /不得混用/)
+  assert.doesNotMatch(rules, /辅助参考图|可同时读取/)
+})
+
+test('a missing second image falls back to the actual main reference and mode', t => {
+  const rules = imageRules({ ...externalImages(t, ['realistic.jpg']), preferredImageMode: 'secondary' })
+  assert.match(preferredPath(rules), /realistic\.jpg$/)
+  assert.match(rules, /`realistic`/)
+  assert.doesNotMatch(rules, /`secondary`|辅助参考图|替代形象参考图|两张/)
+})
+
+test('a lone anime image is never relabeled as the missing realistic portrait', t => {
+  const options = externalImages(t, ['logo.jpg', 'anime.jpg'])
+  const rules = imageRules(options)
+  assert.equal(preferredPath(rules), undefined)
+  assert.doesNotMatch(rules, /主参考图本地绝对路径|两张/)
+  assert.match(rules, /写实形象缺少参考图.*文字外貌特征/)
+  const alternate = imageRules({ ...options, preferredImageMode: 'secondary' })
+  assert.match(preferredPath(alternate), /anime\.jpg$/)
+  assert.match(alternate, /`secondary`/)
+})
+
+test('missing references, including a logo-only persona, use text without claiming a reference', t => {
+  for (const files of [[], ['logo.jpg']]) {
+    const rules = imageRules(externalImages(t, files))
+    assert.equal(preferredPath(rules), undefined)
+    assert.doesNotMatch(rules, /logo\.jpg|本地绝对路径|先用.*读取|两张/)
+    assert.match(rules, /没有可用参考图.*文字外貌特征/)
+    assert.match(rules, /不得声称已使用.*参考图/)
+    assert.match(rules, /没有可用的生图能力或调用失败.*不得谎称已经生成/)
+  }
+})
+
+test('unreadable or unsupported references allow text fallback, not a false success report', () => {
+  const rules = imageRules({ preferredImageMode: 'secondary' })
+  assert.match(rules, /缺少图像读取能力.*读取失败.*不支持传入参考图.*文字外貌特征.*不要改用其他形象/)
+  assert.match(rules, /不得声称已使用.*未实际读取或传入的参考图/)
+  assert.match(rules, /没有可用的生图能力或调用失败.*不得谎称已经生成/)
+})
+
 test('resolvePersonaAssetFile blocks path traversal and resolves real assets', () => {
   assert.equal(resolvePersonaAssetFile(settings, '../hajimi-persona', 'logo.jpg'), null)
   assert.equal(resolvePersonaAssetFile(settings, 'hajimi-persona', '../logo.svg'), null)

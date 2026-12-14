@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { barePresetLabel } from './barePresets.ts'
-import type { DSH_TOKENS } from './HubPanel.tsx'
+import type { DSH_TOKENS } from './theme.ts'
 import { filterToolNames, loadToolList, saveToolList, sameSelection, toggleTool, TOOL_LIMIT, type Selection, type ToolList } from './toolList.ts'
 
 export function BareToolListCard({ theme }: { theme: typeof DSH_TOKENS }) {
@@ -71,7 +71,7 @@ export function BareToolListCard({ theme }: { theme: typeof DSH_TOKENS }) {
       padding: 14, display: 'grid', gap: 8, fontSize: 12, minWidth: 0, color: theme.textPrimary,
     }}>
       <strong>{barePresetLabel('bare-tools')}</strong>
-      <div style={{ color: theme.textSecondary }}>默认只勾选当前可用的常用工具，其他候选可按需勾选。此清单只用于工具清单预设，不影响 PTC、OPS-PTC 或其他模式。</div>
+      <div style={{ color: theme.textSecondary }}>工具清单最多可选 {TOOL_LIMIT} 项，默认跟随推荐。清空并保存后不提供常规工具。联网等工具还需宿主在当前会话中开放，计划模式的退出操作由宿主提供。此清单不影响 PTC 模式或其他预设。</div>
       {!catalog && !error && <div role="status">正在读取来源模式的工具…</div>}
       {catalog && <>
         <div style={row}>

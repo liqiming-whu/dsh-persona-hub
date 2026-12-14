@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { mountPrompt } from './prompt-service.mjs'
+import { candidates as presetTools } from '../src/bare-selection.ts'
 import { apply, Config } from '../lib/index.js'
 import { defaultLimitedToolNames } from '../src/bare-tool-catalog.ts'
 
@@ -10,25 +11,28 @@ const bridge = Symbol.for('dsh-persona-hub.limitedToolSelection')
 const target = 'bare-tools', source = 'cordis'
 const deck = Array.from({ length: 140 }, (_, i) => `aaa_${i}`)
 const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
-const expectedDefaults = ['read', 'read_image', 'glob', 'grep', 'edit', 'write', shell, 'job_output',
-  'working_directory', 'cordis_inspect_list', 'cordis_inspect_query', 'skill', 'acp_cache', 'browser_tabs',
+const expectedDefaults = ['read', 'read_image', 'glob', 'grep', 'edit', 'write', 'apply_patch', shell, 'job_output',
+  'working_directory', 'cordis_inspect', 'skill', 'acp_cache', 'browser_tabs',
   'chatgpt_connectors_search', 'ffmpeg_probe', 'plugin_manager', 'render_ui', 'validate_dsh_ui',
-  'task_board_run', 'workflow', 'ops_bash']
+  'task_board_run', 'workflow']
 const optIn = ['mcp__windows__click', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
-  'remote_list_hosts', 'squad_member_add', 'squads_list', 'custom_tool', 'pwsh_persistent', 'apply_patch', 'ops_discover_tools']
-// Register in reverse preference order. ops_bash comes only from verified live OPS.
-const both = [...deck, ...expectedDefaults.filter(n => n !== 'ops_bash').reverse(), ...optIn]
+  'remote_list_hosts', 'squad_member_add', 'squads_list', 'custom_tool', 'pwsh_persistent']
+// Register in reverse preference order; retired names must never be admitted.
+const both = [...deck, ...expectedDefaults.slice().reverse(), ...optIn]
 
-async function host(t, { selection = null, old = false, waitForAcquire, candidates = both } = {}) {
+async function host(t, { selection = null, old = false, waitForAcquire, candidates = both, readDocument } = {}) {
   const root = new Context(), ownerEntry = {}, routes = new Map(), scopes = new Map()
   const agents = [source, target, 'standard'].map(id => ({ ctx: { preset: id } }))
   const definitions = new Map([
     [agents[0], ['ops_bash', 'private_creator', 'ops_private_creator']],
     [agents[1], ['ops_bash', 'private_target', 'ops_private_creator']],
   ])
-  const add = (preset, names) => { const key = {}; scopes.set(preset, key); definitions.set(key, names) }
-  add(source, [...candidates, 'only_creator', 'run_code', 'illegal name'])
-  add(target, [...candidates, 'only_target', 'run_code', 'illegal name'])
+  const add = (preset, names) => {
+    const key = {}; scopes.set(preset, key); definitions.set(key, names)
+    if (preset === target) presetTools.set(key, () => definitions.get(key))
+  }
+  add(source, [...candidates, 'only_creator', 'ops_bash', 'run_code', 'illegal name'])
+  add(target, [...candidates, 'only_target', 'ops_bash', 'run_code', 'illegal name'])
   const opened = [], closed = []
   let stored = { activePersona: 'none', bareToolsPrompt: 'keep me', limitedToolSelection: selection }
   let config = Config(stored)
@@ -42,6 +46,7 @@ async function host(t, { selection = null, old = false, waitForAcquire, candidat
   } })
   root.provide('agents', { list: () => agents })
   root.provide('agentPresets', old ? {} : {
+    readDocument,
     composedPreset: c => c.preset,
     async acquireScope(id) {
       assert.ok(id === source || id === target, 'must not query any other mode')
@@ -52,11 +57,11 @@ async function host(t, { selection = null, old = false, waitForAcquire, candidat
       opened.push(lease); return lease
     },
   })
-  if (!old) root.provide('tools', { definitions: scope => {
+  if (!old) root.provide('tools', { getAll: scope => {
     assert.ok(definitions.has(scope), 'must not read global or unrelated session tools')
     return definitions.get(scope).map(name => ({ name }))
   } })
-  const prompt = root.plugin(SystemPrompt); await prompt.await()
+  const prompt = await mountPrompt(root)
   const owner = root.plugin({ inject: ['systemPrompt', 'webServer'], apply(ctx) { ctx.fiber.entry = ownerEntry; apply(ctx, entryConfig) } })
   await owner.await()
   t.after(async () => { await owner.dispose(); await prompt.dispose() })
@@ -75,7 +80,7 @@ async function host(t, { selection = null, old = false, waitForAcquire, candidat
   return { root, request, reader, owner, opened, closed, scopes, definitions, agents, add, stored: () => stored }
 }
 
-test('Creator-only cold catalog, verified public OPS, first-step readiness, curated defaults without catalog filler and cleanup', async t => {
+test('Creator intersection, first-step readiness, curated defaults without catalog filler and cleanup', async t => {
   const h = await host(t)
   // Serial agent creation must make the bridge usable even if nobody opens the picker.
   await h.root.serial('agent/created', { agent: h.agents[1] })
@@ -85,7 +90,7 @@ test('Creator-only cold catalog, verified public OPS, first-step readiness, cura
   assert.equal(status, 200)
   assert.deepEqual(Object.keys(value).sort(), ['names', 'ok', 'recommended', 'selected', 'sourceLabel'])
   assert.equal(value.selected, null); assert.deepEqual(first, value.recommended)
-  assert.deepEqual(value.names, [...both, 'ops_bash'].sort())
+  assert.deepEqual(value.names, [...both].sort())
   assert.deepEqual((await h.request({ selected: optIn })).value.selected, optIn)
   assert.deepEqual(h.reader(), optIn)
   await h.owner.dispose()
@@ -95,9 +100,32 @@ test('Creator-only cold catalog, verified public OPS, first-step readiness, cura
   assert.equal(h.closed.length, h.opened.length, 'each lease must be released exactly once')
 })
 
-test('full catalog restores the ordered 92 defaults; only the shell varies by Host', async t => {
+test('legacy selections discard retired tools without silently opting in to defaults', async t => {
+  for (const selection of [['ops_bash', 'read'], ['ops_bash']]) {
+    const h = await host(t, { selection })
+    const expected = selection.slice(1)
+    assert.deepEqual((await h.request()).value.selected, expected)
+    assert.deepEqual(h.reader(), expected)
+    assert.deepEqual(h.stored().limitedToolSelection, selection)
+    assert.equal((await h.request({ selected: ['ops_bash'] })).status, 400)
+  }
+})
+
+test('per-Agent Web choices require both preset declarations and honor disabled providers', async t => {
+  const config = { [source]: { fetch: false }, [target]: {} }
+  const h = await host(t, { candidates: [], readDocument: async id => ({
+    content: JSON.stringify([{ name: '@deepseek-ai/dsh-tool-web', config: config[id] }]),
+  }) })
+  assert.deepEqual((await h.request()).value.names, ['web_search'])
+  assert.deepEqual(h.reader(), ['web_search'])
+  config[target].search = false
+  assert.deepEqual((await h.request()).value.names, [])
+})
+
+test('full catalog restores the ordered RC1 defaults; only the shell varies by Host', async t => {
   const windows = defaultLimitedToolNames('win32')
-  assert.equal(windows.length, 92); assert.equal(new Set(windows).size, 92)
+  assert.equal(new Set(windows).size, windows.length)
+  assert.ok(windows.length <= 128 && !windows.some(name => name.startsWith('ops_')))
   assert.ok(windows.includes('pwsh')); assert.ok(!windows.includes('bash'))
   for (const platform of ['linux', 'darwin']) {
     assert.deepEqual(defaultLimitedToolNames(platform), windows.map(n => n === 'pwsh' ? 'bash' : n))
@@ -112,7 +140,7 @@ test('full catalog restores the ordered 92 defaults; only the shell varies by Ho
 
 test('serialized, independent selection: 128 / none / automatic; invalid posts do not change state', async t => {
   const h = await host(t)
-  const selected = [...deck.slice(0, 127), 'ops_bash']
+  const selected = [...deck.slice(0, 127), 'apply_patch']
   assert.deepEqual((await h.request({ selected })).value.selected, selected)
   assert.deepEqual(h.reader(), selected)
   assert.deepEqual(h.stored(), { activePersona: 'none', bareToolsPrompt: 'keep me', limitedToolSelection: selected })

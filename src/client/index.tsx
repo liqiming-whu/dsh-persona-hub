@@ -1,8 +1,13 @@
 import React, { useCallback, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { DSH_TOKENS, HubPanel, type HubPanelProps } from './HubPanel.tsx'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { SidebarFooterActionOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type { ISidebarRight } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { HubPanel } from './HubPanel.tsx'
+import { DSH_TOKENS } from './theme.ts'
 import { SessionPersonaControl } from './SessionPersonaControl.tsx'
 import { SidebarCardSettings } from './SidebarCardSettings.tsx'
 import { personaLabel, postHubSwitch, postSessionPersona, useHubStatus } from './status.ts'
@@ -20,13 +25,6 @@ function PersonaHubGlyph() {
       <circle cx="11.2" cy="9.6" r="1" fill="currentColor" />
     </svg>
   )
-}
-
-// Public sidebarRight contract used by DSH 0.2.2-rc.1+. Keep the narrow projection here
-// since the repo's renderer typings predate this service declaration.
-interface SidebarRight {
-  mounted?: { getSnapshot(): string | undefined; subscribe(listener: () => void): () => void }
-  openTab(kind: string): void
 }
 
 const smallButton: React.CSSProperties = {
@@ -48,7 +46,7 @@ function SettingsSection() {
   )
 }
 
-function LeftSidebarPersonaCard({ wide, rightbar }: { wide: boolean; rightbar?: SidebarRight }) {
+function LeftSidebarPersonaCard({ wide, rightbar }: { wide: boolean; rightbar?: ISidebarRight }) {
   const mounted = rightbar?.mounted
   const sessionId = useSyncExternalStore(
     useCallback(notify => mounted?.subscribe(notify) ?? (() => {}), [mounted]),
@@ -152,7 +150,7 @@ function SidebarCard({ sessionId, wide, openDetails }: { sessionId: string | nul
   )
 }
 
-function RightSidebarTabBody({ sessionId, inputActions }: { sessionId: string; inputActions?: HubPanelProps['inputActions'] }) {
+function RightSidebarTabBody({ sessionId, inputActions }: PropsRuntime<'sidebar.right.pane.tab'>) {
   return (
     <div data-dsh-plugin="persona-hub" style={{
       height: '100%', width: '100%', overflowY: 'auto', padding: '12px 14px 20px',
@@ -163,7 +161,7 @@ function RightSidebarTabBody({ sessionId, inputActions }: { sessionId: string; i
   )
 }
 
-function RightSidebarTabTitle({ sessionId }: { sessionId: string }) {
+function RightSidebarTabTitle({ sessionId }: PropsRuntime<'sidebar.right.pane.tab.title'>) {
   const { data } = useHubStatus(sessionId)
   const active = data?.sessionAvailable ? data.personas.activePersonas[0] : undefined
   return (
@@ -178,7 +176,7 @@ export const inject = ['slots', 'sidebarRightTabs', 'configForms']
 
 export function apply(ctx: Context): void {
   // sidebarRight is optional; the header and saved choices don't depend on it.
-  ctx.effect(() => (ctx as any).sidebarRightTabs.register({
+  ctx.effect(() => ctx.sidebarRightTabs.register({
     id: PERSONA_HUB_TAB_ID,
     kind: PERSONA_HUB_TAB_KIND,
     keepMounted: true,
@@ -193,16 +191,16 @@ export function apply(ctx: Context): void {
     }],
   }), 'persona-hub: tab type')
 
-  const rightbar = () => (ctx as any).get('sidebarRight') as SidebarRight | undefined
-  function HeaderAction({ sessionId }: { sessionId: string }) {
-    const detail = rightbar()
+  function HeaderAction({ sessionId, useDocumentPortal }: PropsRuntime<'conversation.session.header.actions'>) {
+    const DocumentPortal = useDocumentPortal()
+    const detail = ctx.get('sidebarRight')
     const openDetails = detail && (() => {
-      if (!detail.mounted || detail.mounted.getSnapshot() === sessionId) detail.openTab(PERSONA_HUB_TAB_KIND)
+      if (detail.mounted.getSnapshot() === sessionId) detail.openTab(PERSONA_HUB_TAB_KIND)
     })
-    return <SessionPersonaControl key={sessionId} sessionId={sessionId} openDetails={openDetails} />
+    return <SessionPersonaControl key={sessionId} sessionId={sessionId} DocumentPortal={DocumentPortal} openDetails={openDetails} />
   }
-  function SidebarFooter(props: { wide: boolean }) {
-    return <LeftSidebarPersonaCard wide={props.wide} rightbar={rightbar()} />
+  function SidebarFooter({ wide }: SidebarFooterActionOwnerProps) {
+    return <LeftSidebarPersonaCard wide={wide} rightbar={ctx.get('sidebarRight')} />
   }
 
   ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
@@ -211,10 +209,10 @@ export function apply(ctx: Context): void {
 
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: PERSONA_HUB_TAB_ID,
-  } as any, RightSidebarTabBody))
+  }, RightSidebarTabBody))
   ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: PERSONA_HUB_TAB_ID,
-  } as any, RightSidebarTabTitle))
+  }, RightSidebarTabTitle))
 
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'persona-hub-sidebar-card', order: -5,

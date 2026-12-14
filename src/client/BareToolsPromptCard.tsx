@@ -1,29 +1,11 @@
 import React, { useEffect, useState } from 'react'
-import { DSH_TOKENS } from './HubPanel.tsx'
+import { DSH_TOKENS, TONE_STYLES } from './theme.ts'
 import { barePresetLabel } from './barePresets.ts'
 import {
   postHubSwitch,
   postSessionBareToolsPrompt,
   type HubStatusPayload,
 } from './status.ts'
-
-const BADGE_STYLES = {
-  emerald: {
-    bg: 'color-mix(in srgb, #10b981 18%, transparent)',
-    color: 'color-mix(in srgb, #10b981 65%, var(--dsw-alias-label-primary, #d1fae5))',
-    border: 'color-mix(in srgb, #10b981 42%, transparent)',
-  },
-  indigo: {
-    bg: 'color-mix(in srgb, #6366f1 18%, transparent)',
-    color: 'color-mix(in srgb, #6366f1 55%, var(--dsw-alias-label-primary, #e0e7ff))',
-    border: 'color-mix(in srgb, #6366f1 42%, transparent)',
-  },
-  amber: {
-    bg: 'color-mix(in srgb, #f59e0b 18%, transparent)',
-    color: 'color-mix(in srgb, #f59e0b 65%, var(--dsw-alias-label-primary, #fef3c7))',
-    border: 'color-mix(in srgb, #f59e0b 42%, transparent)',
-  },
-}
 
 export interface BareToolsPromptCardProps {
   sessionId?: string
@@ -42,7 +24,7 @@ export function BareToolsPromptCard({
 }: BareToolsPromptCardProps) {
   const isSession = Boolean(sessionId)
   const presetLabel = barePresetLabel(statusData?.sessionPreset)
-  const isBareToolsSession = isSession && presetLabel !== null
+  const isBareSession = isSession && presetLabel !== null
   const globalPrompt = statusData?.settings.bareToolsPrompt ?? ''
   const sessionOverride = statusData?.sessionBareToolsPrompt ?? null
   const effectivePrompt = isSession
@@ -59,14 +41,14 @@ export function BareToolsPromptCard({
   }, [effectivePrompt, sessionId])
 
   useEffect(() => {
-    if (isBareToolsSession) setOpen(true)
-  }, [isBareToolsSession])
+    if (isBareSession) setOpen(true)
+  }, [isBareSession])
 
   const dirty = draft !== effectivePrompt
   const trimmedLen = draft.trim().length
   const activeBadge = effectivePrompt.trim().length > 0
-    ? { label: `已自定义（${effectivePrompt.trim().length} 字）`, ...BADGE_STYLES.emerald }
-    : { label: '无额外要求', ...BADGE_STYLES.indigo }
+    ? { label: `已自定义（${effectivePrompt.trim().length} 字）`, ...TONE_STYLES.emerald }
+    : { label: '无额外要求', ...TONE_STYLES.indigo }
 
   const handleSaveSession = async (nextPrompt: string | null) => {
     if (!sessionId || !canEditSession || saving) return
@@ -121,13 +103,13 @@ export function BareToolsPromptCard({
       data-dsh-part="bare-tools-prompt-card"
       style={{
         background: DSH_TOKENS.bgCard,
-        border: isBareToolsSession
+        border: isBareSession
           ? `1.5px solid ${DSH_TOKENS.brand}`
           : `1px solid ${DSH_TOKENS.borderStrong}`,
         borderRadius: 14,
         padding: 14,
         color: DSH_TOKENS.textPrimary,
-        boxShadow: '0 2px 12px rgba(0, 0, 0, 0.08)',
+        boxShadow: `0 2px 12px ${DSH_TOKENS.borderSubtle}`,
         display: 'flex',
         flexDirection: 'column',
         gap: 9,
@@ -146,16 +128,16 @@ export function BareToolsPromptCard({
           <span style={{ fontSize: 12.5, fontWeight: 700, color: DSH_TOKENS.textPrimary }}>
             {isSession ? `${presetLabel ?? '裸模预设'} · 会话额外要求` : '裸模额外要求 · 共用默认提示词'}
           </span>
-          {isBareToolsSession && (
+          {isBareSession && (
             <span
               style={{
                 fontSize: 10.5,
                 fontWeight: 700,
                 padding: '2px 7px',
                 borderRadius: 999,
-                background: BADGE_STYLES.amber.bg,
-                color: BADGE_STYLES.amber.color,
-                border: `1px solid ${BADGE_STYLES.amber.border}`,
+                background: TONE_STYLES.amber.bg,
+                color: TONE_STYLES.amber.color,
+                border: `1px solid ${TONE_STYLES.amber.border}`,
               }}
             >
               当前会话生效中
@@ -177,7 +159,7 @@ export function BareToolsPromptCard({
           >
             {activeBadge.label}
           </span>
-          {collapsible && !isBareToolsSession && (
+          {collapsible && !isBareSession && (
             <button
               type="button"
               onClick={() => setOpen(v => !v)}
@@ -193,9 +175,9 @@ export function BareToolsPromptCard({
         <>
           <div style={{ fontSize: 11.5, color: DSH_TOKENS.textSecondary, lineHeight: 1.5 }}>
             {isSession
-              ? `${isBareToolsSession ? '' : '此设置只在三种裸模预设中生效。'}${sessionOverride !== null ? '当前会话使用独立的额外要求。' : '当前会话跟随默认的额外要求。'}`
-              : '工具清单、PTC 和 OPS-PTC 三个裸模预设共用此默认值；可在会话右侧栏单独覆盖。'}
-            {' '}留空只表示不添加额外要求，不会关闭已选的人设或插件提示。PTC 和 OPS-PTC 仍保留调用工具所需的说明。
+              ? `${isBareSession ? '' : '此设置仅在裸模的工具模式和 PTC 模式中生效。'}${sessionOverride !== null ? '当前会话使用独立的额外要求。' : '当前会话跟随默认的额外要求。'}`
+              : '工具模式和 PTC 模式共用此默认值，可在会话右侧栏单独覆盖。'}
+            {' '}留空只表示不添加额外要求，不会关闭已选的人设或插件提示。PTC 模式仍保留调用 run_code 所需的说明。
             {isSession && ' 人设与插件提示在「设置 → 人设控制台 → 裸模提示词注入」中选择，不用复制到这里。'}
           </div>
 
@@ -203,7 +185,7 @@ export function BareToolsPromptCard({
             value={draft}
             disabled={saving || !canEditSession}
             onChange={e => setDraft(e.target.value)}
-            rows={isBareToolsSession || !isSession ? 5 : 4}
+            rows={isBareSession || !isSession ? 5 : 4}
             placeholder="额外要求（可选），例如：先给结论，再解释原因。"
             aria-label={isSession ? '裸模当前会话额外要求' : '裸模共用默认额外要求'}
             style={{

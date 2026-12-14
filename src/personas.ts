@@ -332,6 +332,10 @@ function parseActivePersonaIds(activePersonaSetting: string): Set<string> {
   )
 }
 
+// Only the secondary.* convention identifies another view of the same appearance.
+// Other second images, including anime.*, must not be combined by default.
+const AUXILIARY_REFERENCE = /(?:^|[\\/])secondary\.(?:jpe?g|png|webp|svg)$/i
+
 function inspectPersonaDirectory(
   dirName: string,
   assetsDir: string,
@@ -362,23 +366,18 @@ function inspectPersonaDirectory(
     assetFiles = []
   }
 
-  const logoFile =
-    pickExistingFile(assetsDir, [manifestLogo, 'logo.jpg', 'logo.png', 'logo.webp', 'logo.svg']) ||
-    assetFiles[0] ||
-    null
+  const logoFile = pickExistingFile(assetsDir, [manifestLogo, 'logo.jpg', 'logo.png', 'logo.webp', 'logo.svg'])
 
   const nonLogoImages = assetFiles.filter(
     f => f !== logoFile && !/^logo\./i.test(f) && !/original/i.test(f),
   )
 
-  let realisticFile = pickExistingFile(assetsDir, [
+  // A preview can reuse a portrait, but a logo or an alternate is not a missing main portrait.
+  const realisticFile = pickExistingFile(assetsDir, [
     'realistic.jpg',
     'realistic.png',
     'realistic.webp',
-  ])
-  if (!realisticFile) {
-    realisticFile = nonLogoImages[0] || logoFile
-  }
+  ]) ?? nonLogoImages.find(f => !/^anime\./i.test(f) && !AUXILIARY_REFERENCE.test(f)) ?? null
 
   let secondaryFile = pickExistingFile(assetsDir, [
     'anime.jpg',
@@ -395,7 +394,7 @@ function inspectPersonaDirectory(
   let secondaryLabel = '二次元形象'
   if (secondaryFile && /^anime\./i.test(secondaryFile)) {
     secondaryLabel = '二次元成年版 (ai-girls)'
-  } else if (secondaryFile && /^secondary\./i.test(secondaryFile)) {
+  } else if (secondaryFile && AUXILIARY_REFERENCE.test(secondaryFile)) {
     secondaryLabel = '第二参考 (辅助)'
   } else if (secondaryFile) {
     secondaryLabel = secondaryFile.replace(/\.[^.]+$/, '')
@@ -416,7 +415,7 @@ function inspectPersonaDirectory(
     suggestedPrompts: Array.isArray(manifest.suggestedPrompts)
       ? manifest.suggestedPrompts.slice(0, 4).map(String)
       : [],
-    logoUrl: encodeImg(logoFile),
+    logoUrl: encodeImg(logoFile ?? assetFiles[0] ?? null),
     realisticUrl: encodeImg(realisticFile),
     realisticLabel: '写实形象 (默认)',
     realisticPath: realisticFile ? resolve(assetsDir, realisticFile) : null,
@@ -627,41 +626,51 @@ export function rewritePersonaRulesForDsh(
   // 3. Rewrite Antigravity-era tool names and UI wording to DSH equivalents
   content = localizePersonaWording(content)
 
-  const preferredPath =
-    preferredImageMode === 'secondary' && persona.secondaryPath
-      ? persona.secondaryPath
-      : persona.realisticPath
-
-  const preferredLabel =
-    preferredImageMode === 'secondary' && persona.secondaryPath
-      ? persona.secondaryLabel
-      : persona.realisticLabel
+  const auxiliary = AUXILIARY_REFERENCE.test(persona.secondaryPath ?? '')
+  const useSecondary = !!persona.secondaryPath &&
+    (preferredImageMode === 'secondary' || (auxiliary && !persona.realisticPath))
+  const preferredPath = useSecondary ? persona.secondaryPath : persona.realisticPath
+  const preferredLabel = useSecondary ? persona.secondaryLabel : persona.realisticLabel
 
   const dshAdaptationLines: string[] = [
     '',
     '## DSH (DeepSeek Harness) 平台环境与生图适配规则',
     `- **当前激活人设**：${persona.displayName} (\`${persona.id}\`)`,
-    `- **用户在面板中选定的默认参考图模式**：**${preferredLabel}** (\`${preferredImageMode}\`)`,
   ]
 
   if (persona.realisticPath) {
     dshAdaptationLines.push(`- **主参考图本地绝对路径（${persona.realisticLabel}）**：\`${persona.realisticPath}\``)
   }
   if (persona.secondaryPath) {
-    dshAdaptationLines.push(`- **第二参考图本地绝对路径（${persona.secondaryLabel}）**：\`${persona.secondaryPath}\``)
+    const role = auxiliary ? '辅助参考图' : '替代形象参考图'
+    dshAdaptationLines.push(`- **${role}本地绝对路径（${persona.secondaryLabel}）**：\`${persona.secondaryPath}\``)
   }
   if (preferredPath) {
+    dshAdaptationLines.push(`- **当前默认参考图模式**：**${preferredLabel}** (\`${useSecondary ? 'secondary' : 'realistic'}\`)`)
     dshAdaptationLines.push(`- **当前优先使用的参考图路径**：\`${preferredPath}\``)
   }
 
+  dshAdaptationLines.push('- **DSH 平台生图方式（不绑定具体工具）**：')
+  if (persona.realisticPath || persona.secondaryPath) {
+    dshAdaptationLines.push(preferredPath
+      ? '  - 用户当次指定的形象优先于面板默认值。未指定时，使用上方优先参考图。'
+      : '  - 默认写实形象缺少参考图，按写实形象的文字外貌特征生成。仅当用户当次明确指定替代形象时才使用上方图片。')
+    if (persona.realisticPath && persona.secondaryPath) {
+      dshAdaptationLines.push(auxiliary
+        ? '  - 主参考图与辅助参考图是同一形象。以选定的图为主，需要补充面部或姿态细节时可同时读取并传入两张图。'
+        : '  - 主参考图与替代形象参考图是不同形象。只读取并传入本次选定形象的参考图，不得混用两种形象。')
+    }
+    dshAdaptationLines.push(
+      '  - 有匹配的参考图时，先用当前会话可用的图像读取能力取得所选参考图的会话内引用，再将引用传给当前会话可用的生图能力。能传入时不要跳过参考图仅凭文字生成。',
+      '  - 若有生图能力，但所选形象没有参考图、缺少图像读取能力、读取失败或生图工具不支持传入参考图，则用该形象的文字外貌特征生成，不要改用其他形象的图片。',
+    )
+  } else {
+    dshAdaptationLines.push('  - 当前没有可用参考图。若有生图能力，直接用角色规则中的文字外貌特征生成。')
+  }
   dshAdaptationLines.push(
-    '- **DSH 平台生图方式（不绑定具体工具）**：',
-    '  1. 当需要生成角色自拍、生活照或插画时，先用当前会话可用的图像读取能力读取上方参考图，取得该图片在本会话中的引用标识。若该角色同时内置主参考图与辅助参考图，可一并读取两张以强化面部与姿态一致性。',
-    '  2. 再用当前会话可用的生图能力生成，并把取得的参考图引用一并传入，在提示中详细描述场景、姿态与面部一致性要求；能传入参考图时不要跳过参考图仅凭文字生成。',
-    '  3. 若当前会话有生图能力但缺少图像读取能力、读取失败或生图工具不支持传入参考图，则退回本角色规则中的文字外貌特征作为后备描述进行生成，且不得声称已使用了未实际读取或传入的参考图。',
-    '  4. 若当前会话没有可用的生图能力或调用失败，则按本角色规则中的对应分支自然回应或如实说明当前无法生图，不得谎称已经生成。',
+    '  - 不得声称已使用了未实际读取或传入的参考图。',
+    '  - 若当前会话没有可用的生图能力或调用失败，则按本角色规则中的对应分支自然回应或如实说明当前无法生图，不得谎称已经生成。',
   )
-
 
   return content.trimEnd() + '\n' + dshAdaptationLines.join('\n')
 }

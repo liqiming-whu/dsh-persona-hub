@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { createRequire } from 'node:module'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { SystemPrompt, renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
-
-const requireFromHere = createRequire(import.meta.url)
-const requireFromSystemPrompt = createRequire(requireFromHere.resolve('@deepseek-ai/dsh-system-prompt'))
-const { createScope } = await import(pathToFileURL(requireFromSystemPrompt.resolve('@deepseek-ai/dsh-scope')).href)
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
+import { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { memorySession, mountPrompt } from './prompt-service.mjs'
 import {
   BARE_TOOLS_PRESET_ID,
   Config,
@@ -21,19 +20,27 @@ import * as bareToolsPersona from '../lib/bare-tools-persona.js'
 const sessionA = 'session-bare-a'
 const sessionB = 'session-bare-b'
 
-const makeSession = (id, time = Date.now()) => ({
-  id,
-  header: { createdAt: time },
-  snapshotEvents: () => [],
+test('the published Host and declaration imports are covered by peers, not just the dev SDK', async () => {
+  const { default: ts } = await import('typescript')
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.engines.dsh, '^0.3.0-rc.1')
+  const files = ['.', './bare-tools-persona', './client'].flatMap(entry => Object.values(pkg.exports[entry]))
+  for (const file of [...files, './lib/bare-limited.js']) {
+    const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+    for (const { fileName } of ts.preProcessFile(source).importedFiles) {
+      if (!fileName.startsWith('@deepseek-ai/')) continue
+      const id = fileName.split('/').slice(0, 2).join('/')
+      assert.ok(pkg.peerDependencies[id], `${file}: missing peer ${id}`)
+    }
+  }
 })
 
 async function createHost(t, raw = {}, manager) {
   const ctx = new Context()
   const routes = new Map()
-  const sessions = new Map([
-    [sessionA, makeSession(sessionA)],
-    [sessionB, makeSession(sessionB)],
-  ])
+  const promptFiber = await mountPrompt(ctx)
+  await ctx.plugin(SessionStore).await()
+  for (const id of [sessionA, sessionB]) memorySession(ctx, id)
   const profileEntry = { options: { id: 'persona-hub' } }
   let stored = { scanExternalDirs: false, timeFallback: 'off', ...raw }
   let resolved = Config(stored)
@@ -56,10 +63,6 @@ async function createHost(t, raw = {}, manager) {
       routes.set(route.path, route.handler)
       return () => routes.delete(route.path)
     },
-  })
-  ctx.provide('sessions', {
-    get: id => sessions.get(id),
-    list: () => [...sessions.values()],
   })
   ctx.provide('agents', {
     get: id => agents.get(id),
@@ -95,9 +98,6 @@ async function createHost(t, raw = {}, manager) {
       return op
     },
   })
-
-  const promptFiber = ctx.plugin(SystemPrompt)
-  await promptFiber.await()
 
   // Simulate global tool schemas, global tool guidance section, and global required + optional contexts.
   ctx.systemPrompt.section({
@@ -157,7 +157,7 @@ async function createHost(t, raw = {}, manager) {
   }
 
   async function createAgentScope(id, presetId) {
-    const session = sessions.get(id)
+    const session = ctx.sessions.get(id)
     const agent = { id, session, ctx: null }
     const scope = createScope(ctx, agent)
     agent.ctx = scope.ctx
@@ -188,15 +188,15 @@ async function createHost(t, raw = {}, manager) {
 test('buildBareToolsPresetDefinition builds a pure serializable preset with core tools and bare-tools-persona', () => {
   const winDef = buildBareToolsPresetDefinition('win32')
   assert.equal(winDef.id, BARE_TOOLS_PRESET_ID)
-  assert.equal(winDef.name, '裸模 · 工具清单（最多 128）')
+  assert.equal(winDef.name, '裸模 · 工具模式')
   assert.ok(winDef.plugins.some(row => row.name.endsWith('/bare-limited.js')))
-  for (const [mode, id] of [['ptc', 'bare-ptc'], ['ops-ptc', 'bare-ops-ptc']]) {
-    const def = buildBareToolsPresetDefinition('win32', mode, mode === 'ops-ptc')
-    assert.equal(def.id, id)
-    assert.deepEqual(def.plugins.filter(row => row.id.startsWith('tool-executor')).map(row => row.name), ['@deepseek-ai/dsh-tool-executor-ptc'])
-    assert.equal(def.plugins.find(row => row.id === 'persona').config.complete, false)
-    assert.equal(def.plugins.find(row => row.name === 'dsh-ops/integration')?.config.required, mode === 'ops-ptc' ? true : undefined)
-  }
+  const def = buildBareToolsPresetDefinition('win32', 'ptc')
+  assert.equal(def.id, 'bare-ptc')
+  assert.equal(def.name, '裸模 · PTC 模式')
+  assert.deepEqual(def.plugins.filter(row => row.id.startsWith('tool-registry')).map(row => row.name), ['@deepseek-ai/dsh-tool-registry-ptc'])
+  assert.equal(def.plugins.find(row => row.id === 'persona').config.complete, false)
+  assert.throws(() => buildBareToolsPresetDefinition('win32', 'ops-ptc'), /Unknown bare mode/)
+  assert.doesNotMatch(JSON.stringify([winDef, def]), /dsh-ops|ops_|tool-executor/)
   assert.doesNotThrow(() => JSON.stringify(winDef))
 
   const personaRow = winDef.plugins.find(p => p.id === 'persona')
@@ -209,24 +209,23 @@ test('buildBareToolsPresetDefinition builds a pure serializable preset with core
   assert.ok(names.has('@deepseek-ai/dsh-tool-fs'))
   assert.ok(names.has('@deepseek-ai/dsh-tool-fs-search'))
   assert.ok(names.has('@deepseek-ai/dsh-tool-web'))
-  assert.ok(!names.has('@deepseek-ai/dsh-tool-executor-ptc'))
+  assert.ok(!names.has('@deepseek-ai/dsh-tool-registry-ptc'))
   assert.ok(names.has('@deepseek-ai/dsh-tool-cordis'))
-  assert.ok(!names.has('dsh-ops/integration'), 'limited works without OPS')
 })
 
-test('each transport mounts the development providers and exactly its Host shell', () => {
+test('both modes follow RC1 Web preset rows, including nested groups and profile gates', () => {
   for (const platform of ['win32', 'linux', 'darwin']) {
-    for (const mode of ['limited', 'ptc', 'ops-ptc']) {
-      const { plugins } = buildBareToolsPresetDefinition(platform, mode, mode === 'ops-ptc')
-      assert.deepEqual(plugins.filter(row => ['agent-instructions', 'time-context'].includes(row.id)), [
-        { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
-        { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
-      ])
+    for (const mode of ['limited', 'ptc']) {
+      const { plugins } = buildBareToolsPresetDefinition(platform, mode)
+      const id = mode === 'limited' ? 'cordis' : 'ptc'
+      const url = import.meta.resolve(`@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`)
+      const original = parseEntryYaml(readFileSync(new URL(url), 'utf8'))[0].insert[0].config.plugins
+      const unchanged = rows => rows.filter(row => !['persona', 'tool-bash', 'tool-pwsh', 'tool-registry-limited'].includes(row.id))
+      assert.deepEqual(unchanged(plugins), unchanged(original))
+      assert.doesNotMatch(JSON.stringify(plugins), /You are a coding agent|help the user customize/)
       const active = plugins.filter(row => !row.disabled).map(row => row.name)
-      for (const module of ['dsh-tool-fs', 'dsh-tool-fs-search', 'dsh-tool-skill', 'dsh-skill-filesystem',
-        'dsh-plugin-manager/tools', 'dsh-tool-cordis', 'dsh-tool-jobs']) {
-        assert.ok(active.includes('@deepseek-ai/' + module), [mode, platform, module].join(':'))
-      }
+      assert.equal(active.includes('@deepseek-ai/dsh-tool-cordis'), mode === 'limited')
+      assert.equal(active.includes('@deepseek-ai/dsh-tool-document'), mode === 'ptc')
       assert.deepEqual(active.filter(name => /dsh-tool-(bash|pwsh)$/.test(name)), [
         platform === 'win32' ? '@deepseek-ai/dsh-tool-pwsh' : '@deepseek-ai/dsh-tool-bash',
       ])
@@ -234,21 +233,15 @@ test('each transport mounts the development providers and exactly its Host shell
   }
 })
 
-test('OPS activation controls only the optional OPS integration; official PTC stays independently mounted', async t => {
-  let active = true
-  const h = await createHost(t, {}, { listPlugins: async () => [{ moduleName: 'dsh-ops', enabled: active, fiberPhase: active ? 'active' : null }] })
-  assert.deepEqual([...h.registeredPresets.keys()].sort(), ['bare-ops-ptc', 'bare-ptc', 'bare-tools'])
-  const official = h.registeredPresets.get('bare-ptc')
-  active = false
+test('only tool and PTC modes register and unrelated plugin changes do not replace either', async t => {
+  const h = await createHost(t, {}, { listPlugins: async () => [{ moduleName: 'dsh-ops', enabled: true, fiberPhase: 'active' }] })
+  const before = new Map(h.registeredPresets)
+  assert.deepEqual([...before.keys()].sort(), ['bare-ptc', 'bare-tools'])
   h.ctx.emit('plugin-manager/changed')
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual([...h.registeredPresets.keys()].sort(), ['bare-ptc', 'bare-tools'])
-  assert.equal(h.registeredPresets.get('bare-ptc'), official)
-  assert.ok(!h.registeredPresets.get('bare-tools').plugins.some(p => p.name === 'dsh-ops/integration'))
-  active = true
-  h.ctx.emit('plugin-manager/changed')
-  await new Promise(resolve => setImmediate(resolve))
-  assert.ok(h.registeredPresets.has('bare-ops-ptc'))
+  for (const [id, def] of before) assert.equal(h.registeredPresets.get(id), def)
+  assert.equal(h.unregisterCalls(), 0)
 })
 
 test('limited persona filters system sections, inherits runtime context, and supports live custom prompt', async t => {
@@ -259,8 +252,7 @@ test('limited persona filters system sections, inherits runtime context, and sup
   const { agent: stdAgent } = await h.createAgentScope(sessionB, 'standard')
 
   // Turn boundaries must not replace context providers on either agent.
-  h.ctx.emit('session/event', { id: sessionA }, { type: 'turn/start' })
-  h.ctx.emit('session/event', { id: sessionB }, { type: 'turn/start' })
+  for (const agent of [bareAgent, stdAgent]) agent.session.append('turn/start', { turn: 1 })
 
   const bareSignal = new AbortController().signal
   const bareAssembly = await h.ctx.systemPrompt.assemble({ scope: bareAgent, agent: bareAgent, signal: bareSignal })
@@ -352,7 +344,7 @@ test('limited persona filters system sections, inherits runtime context, and sup
   // Disposal unregisters the preset cleanly.
   await h.loaderFiber.dispose()
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(h.unregisterCalls(), 2, 'without OPS exactly the limited and official PTC registrations are retired')
+  assert.equal(h.unregisterCalls(), 2, 'both registrations are retired')
   assert.equal(h.registeredPresets.has(BARE_TOOLS_PRESET_ID), false)
 })
 
@@ -390,8 +382,8 @@ test('bare injection choices persist independently and resolve the effective per
   assert.equal(await text(), 'EXTRA {{literal}}')
 })
 
-test('choosing a registered contribution through the API retains only its existing section in all three presets', async t => {
-  const manager = { listPlugins: async () => ['dsh-ops', 'dsh-status-card', 'unknown-package'].map(moduleName => ({
+test('choosing a registered contribution through the API retains only its existing section in both presets', async t => {
+  const manager = { listPlugins: async () => ['dsh-status-card', 'unknown-package'].map(moduleName => ({
     moduleName, displayName: moduleName, enabled: true, fiberPhase: 'active',
   })) }
   const h = await createHost(t, {}, manager)
@@ -402,19 +394,20 @@ test('choosing a registered contribution through the API retains only its existi
   assert.ok((await get()).body.available.find(p => p.id === 'dsh-status-card')?.supported)
   assert.equal((await set(['unknown-package'])).status, 400)
   assert.equal((await set(['dsh-status-card'])).status, 200)
-  const scopes = await Promise.all(['bare-tools', 'bare-ptc', 'bare-ops-ptc', 'standard'].map(id => h.createAgentScope(sessionA, id)))
+  const scopes = await Promise.all(['bare-tools', 'bare-ptc'].map(id => h.createAgentScope(sessionA, id)))
+  const standard = await h.createAgentScope(sessionB, 'standard')
   async function sections({ agent }) {
-    return (await h.ctx.systemPrompt.assemble({ scope: agent, agent })).sections.map(s => s.name)
+    return (await h.ctx.systemPrompt.assemble({ scope: agent, agent })).sections.filter(s => s.text.trim()).map(s => s.name)
   }
-  for (const scope of scopes.slice(0, 3)) {
+  for (const scope of scopes) {
     const names = await sections(scope)
     assert.ok(names.includes('status-card'))
     assert.ok(!names.includes('unknown-package'))
   }
   assert.equal((await set([])).status, 200)
-  for (const scope of scopes.slice(0, 3)) assert.ok(!(await sections(scope)).includes('status-card'))
-  assert.ok((await sections(scopes[3])).includes('status-card'))
-  assert.ok((await sections(scopes[3])).includes('unknown-package'))
+  for (const scope of scopes) assert.ok(!(await sections(scope)).includes('status-card'))
+  assert.ok((await sections(standard)).includes('status-card'))
+  assert.ok((await sections(standard)).includes('unknown-package'))
 })
 
 test('a previously selected missing extension may be retained or removed, but not newly added', async t => {

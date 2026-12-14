@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { DSH_TOKENS } from './HubPanel.tsx'
+import { DSH_TOKENS } from './theme.ts'
 import { postHubSwitch, useHubStatus } from './status.ts'
 
 const MIN_WIDTH = 160

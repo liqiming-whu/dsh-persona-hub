@@ -6,9 +6,12 @@ import { filterToolNames, loadToolList, saveToolList, sameSelection, toggleTool,
 const signal = new AbortController().signal
 const payload = { ok: true, names: ['b', 'a', 'c'], selected: null, recommended: ['a'], sourceLabel: '创造模式（cordis）' }
 
-test('only the three exact bare preset IDs use the shared prompt controls', () => {
-  for (const id of ['bare-tools', 'bare-ptc', 'bare-ops-ptc']) assert.ok(barePresetLabel(id))
-  for (const id of [null, 'standard', 'bare-tools-clone', 'toString']) assert.equal(barePresetLabel(id), null)
+test('only the two exact bare preset IDs activate the shared prompt controls', () => {
+  assert.equal(barePresetLabel('bare-tools'), '裸模 · 工具模式')
+  assert.equal(barePresetLabel('bare-ptc'), '裸模 · PTC 模式')
+  for (const id of [undefined, null, '', 'standard', 'bare-tools-clone', 'bare-other-ptc', 'toString']) {
+    assert.equal(barePresetLabel(id), null)
+  }
 })
 
 test('draft starts from server recommendations; explicit empty and follow-recommended differ', () => {

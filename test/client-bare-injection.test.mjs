@@ -6,7 +6,7 @@ const path = '/api/persona-hub/bare-injection'
 const defaults = { persona: false, plugins: [], available: [{ id: 'rules', label: '写作规则' }] }
 const reply = data => Response.json({ ok: true, ...data })
 
-test('the three modes share one same-origin endpoint; POST carries only explicit injection choices', async t => {
+test('both bare modes share one same-origin endpoint; POST carries only explicit injection choices', async t => {
   const calls = []
   const signal = new AbortController().signal
   t.mock.method(globalThis, 'fetch', async (url, init) => {

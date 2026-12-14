@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { SystemPrompt, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { mountPrompt } from './prompt-service.mjs'
 import { apply, Config, readSettings } from '../lib/index.js'
 
 const DEFAULT_PERSONA = 'hajimi-persona'
@@ -90,8 +91,7 @@ async function host(t, raw = {}, { commit = () => {}, writable = true, native = 
     })
   }
 
-  const promptFiber = ctx.plugin(SystemPrompt)
-  await promptFiber.await()
+  const promptFiber = await mountPrompt(ctx)
   const loaderFiber = ctx.plugin({
     inject: ['systemPrompt', 'webServer'],
     apply(owner) {

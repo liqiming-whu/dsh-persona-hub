@@ -114,7 +114,7 @@ cp -r "$SRC"/. "$DST"/
 | 原文 | 改为 |
 | :-- | :-- |
 | `` `C:\Users\xxx\.gemini\config\plugins\...\assets\realistic.jpg` `` | `{{REALISTIC_IMAGE_PATH}}` |
-| 九宫格/辅助参考图路径 | `{{SECONDARY_IMAGE_PATH}}` |
+| 同一形象的辅助图（`secondary.jpg`）或替代形象图（`anime.jpg`）路径 | `{{SECONDARY_IMAGE_PATH}}` |
 | `` `GEMINI.md` `` / 全局 Antigravity 指令 | `DSH 全局系统指令` 或 `默认系统指令` |
 | `` `image-generator` `` 子智能体 | 「当前会话可用的生图能力」（**不要写具体工具名**） |
 | `Customizations` | `DSH 人设控制台` |
@@ -122,9 +122,9 @@ cp -r "$SRC"/. "$DST"/
 生图流程改写为：
 
 ```text
-1. 先用当前会话可用的图像读取能力读取 {{REALISTIC_IMAGE_PATH}}，拿到该图片的会话内引用
-2. 再用当前会话可用的生图能力生成，并把该引用作为参考图一并传入
-3. 没有可用能力时，按角色规则里的“无可用生图工具”分支自然回应
+1. 以用户当次指定的形象为准，未指定时按控制台偏好。只读取并传入所选形象的参考图；同一形象的辅助图可与主图合用。
+2. 用当前会话可用的图像读取能力取得所选图片的会话内引用，再传给生图能力。缺图、无法读取或无法传入时，按所选形象的文字外貌特征生成，不得声称用了未传入的图。
+3. 没有生图能力或生成失败时如实回应，不得声称已生成。
 
 > 提示词里**不要点名任何具体工具**（不写 read_image / codex_image_generate / arkcli-gen 之类），
 > 只描述“先读取参考图、再带着参考图生成”的流程，这样换 profile 或换工具都不需要改人设。
@@ -189,7 +189,7 @@ curl -s -X POST "http://127.0.0.1:$PORT/api/persona-hub/switch" -H "content-type
 ├── AGENTS.md       # 角色指令，参考图用 {{REALISTIC_IMAGE_PATH}}
 ├── logo.jpg        # 方形头像，也可使用 logo.svg
 ├── realistic.jpg   # 主参考图
-└── anime.jpg       # 可选，第二参考图
+└── anime.jpg       # 可选，替代形象；若为同一形象的辅助图则改用 secondary.jpg
 ```
 
 `plugin.json` 模板：

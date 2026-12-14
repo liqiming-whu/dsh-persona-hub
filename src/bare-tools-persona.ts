@@ -1,6 +1,7 @@
-import type { Context } from '@deepseek-ai/cordis'
-import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
-import { selectedBareSectionNames } from './bare-plugin-sections.ts'
+import { Context } from '@deepseek-ai/cordis'
+import type { AssembleContext, AssembledSection } from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-tools'
+import { barePluginSectionNames, selectedBareSectionNames } from './bare-plugin-sections.ts'
 
 export const name = 'bare-tools-persona'
 export const inject = ['systemPrompt']
@@ -20,70 +21,69 @@ function getReaderRegistry(): WeakMap<object, BareToolsPromptReader> {
 }
 
 export interface BareToolsPersonaConfig {
-  mode?: 'limited' | 'ptc' | 'ops-ptc'
+  mode?: 'limited' | 'ptc'
   text?: string
+  /** @deprecated Ignored. A complete section would displace the PTC protocol. */
   complete?: boolean
 }
 
 const PERSONA_SECTION = 'deployment:persona'
-// OPS 0.5.7 appends an ordinal when multiple publishers own distinct scopes.
-const OPS_PTC_GUIDANCE = /^dsh-ops:repository-tooling:mode-ptc(?::[1-9]\d*)?$/u
+const PLAN_SECTIONS = new Set(['plan:policy', 'plan:status'])
+const PTC_ONLY = 'tools:ptc-only'
+const PTC_SDK = 'tools:sdk'
 
-// rc.5 strips 'complete' from the public waterfall input, then restores that
-// section *after* our filter. Inspect only current-chain flags, never re-run a
-// provider, and fail closed for this bare scope if the guard is unavailable.
-type SectionFlag = { name: string; complete?: boolean }
-type Layer = { sections: { get(name: string): SectionFlag | undefined } }
-function checkComplete(ctx: Context, context: AssembleContext) {
-  const { layers } = ctx.systemPrompt as unknown as { layers?: {
-    global: Layer
-    merge(scope: AssembleContext['scope'], get: (layer: Layer) => Layer['sections']): Map<string, SectionFlag>
-  } }
-  const unsupported = 'bare-tools-persona: cannot verify complete-section isolation on this Host'
-  let defs: Map<string, SectionFlag> | undefined
-  try { defs = layers?.merge?.(context.scope, layer => layer.sections) } catch { throw new Error(unsupported) }
-  if (!(defs instanceof Map) || typeof layers?.global?.sections?.get !== 'function') throw new Error(unsupported)
-  for (const section of defs.values()) {
-    if (section.complete === true) throw new Error('bare-tools-persona: conflicting complete prompt section ' + JSON.stringify(section.name))
-  }
-  // Both supported packages publish global sections. A scoped shadow is a
-  // different provider; do not attribute it to the active global package.
-  return (name: string) => defs.has(name) && defs.get(name) === layers.global.sections.get(name)
-}
-
-/** Scoped projection for all modes; complete:true is ignored even for legacy callers. */
+/** Scoped projection only; tool declarations and runtime contexts stay Host-owned. */
 export function apply(ctx: Context, config: BareToolsPersonaConfig = {}): void {
+  const root = ctx[Context.root]
   const fallbackText = String(config.text ?? '')
-  const ptc = config.mode === 'ptc' || config.mode === 'ops-ptc'
+  const ptc = config.mode === 'ptc'
+  const managed = new Set([PERSONA_SECTION, ...PLAN_SECTIONS, ...barePluginSectionNames])
+  if (ptc) { managed.add(PTC_ONLY); managed.add(PTC_SDK) }
 
-  ctx.effect(() => ctx.systemPrompt.section({
+  ctx.systemPrompt.section({
     name: PERSONA_SECTION,
-    order: 0,
+    order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
     interpolate: false,
     text: (assembly: AssembleContext) => {
-      const reader = getReaderRegistry().get(ctx.root)
+      const reader = getReaderRegistry().get(root)
       return reader ? reader(assembly) : fallbackText
     },
-  }), 'bare-tools-persona.section()')
+  })
 
   ctx.on('system-prompt/assemble', async (initial, context, next) => {
-    const globallyRegistered = checkComplete(ctx, context)
-    const own = initial.sections.find(section => section.name === PERSONA_SECTION)
-    const persona = own ? { ...own } : undefined
-    const selected = selectedBareSectionNames(ctx.root, context, initial.sections.map(s => s.name).filter(globallyRegistered))
+    // RC1 exposes this flag, then restores the complete section *after* the
+    // waterfall. Dropping it from the returned array would not stop an override.
+    const complete = initial.sections.find(s => s.complete)
+    if (complete) throw new Error('bare-tools-persona: conflicting complete prompt section ' + JSON.stringify(complete.name))
+
+    // Save the registered sources before another listener can mutate the input.
+    const sources = initial.sections.filter(s => managed.has(s.name)).map(s => ({ ...s }))
+    const selected = selectedBareSectionNames(ctx, context, sources.map(s => s.name))
+    const step = context.toolStep
+    const hasTransport = ptc && step !== undefined && step.agent === context.scope
+      && step.declarations.some(tool => tool.name === 'run_code')
+      && sources.some(s => s.name === PTC_ONLY && !s.retire && s.text.trim())
     const result = await next()
-    const hasTransport = ptc && result.sections.some(s => s.name === 'tools:ptc-only' && s.text.trim())
-    const seen = new Set<string>()
-    const extras = result.sections.filter(s => {
-      if (seen.has(s.name)) return false
-      const optional = selected.has(s.name) && Boolean(s.text.trim())
-        && !(s.name === 'genui:reference' && s.text === 'dsh-genui:component-reference')
-      const technical = hasTransport && (s.name === 'tools:ptc-only' || s.name === 'tools:sdk'
-        || (config.mode === 'ops-ptc' && OPS_PTC_GUIDANCE.test(s.name)))
-      if (!optional && !technical) return false
-      seen.add(s.name)
-      return true
-    })
-    return { ...result, sections: persona ? [persona, ...extras] : extras }
+    const sections: AssembledSection[] = []
+    for (const source of sources) {
+      const { name, order } = source
+      // The Host emits both plan sections on entry and changes the status on
+      // exit. Preserve its inactive notice too, or a Session can stay in plan mode.
+      const technical = PLAN_SECTIONS.has(name) || (hasTransport && (name === PTC_ONLY || name === PTC_SDK))
+      if (name === PERSONA_SECTION || source.retire || (technical && source.text.trim())) {
+        sections.push(source)
+        continue
+      }
+      // Only selected plugins may post-process their registered text (e.g. GenUI).
+      const output = selected.has(name) ? result.sections.find(s => s.name === name) : undefined
+      if (output?.text.trim() && !(name === 'genui:reference' && output.text === 'dsh-genui:component-reference')) {
+        sections.push({ ...source, text: output.text, interpolate: output.interpolate })
+      } else if (context.session) {
+        // Omission leaves committed text in effect on RC1. Empty text withdraws
+        // it once and produces no update for a never-admitted section.
+        sections.push({ name, order, text: '' })
+      }
+    }
+    return { ...result, sections }
   }, { prepend: true })
 }
