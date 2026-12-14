@@ -7,11 +7,13 @@ import { candidates, LIMITED_TOOL_CAP as MAX_LIMITED_TOOLS, selectable, selectio
 const SOURCE = 'cordis'
 export { MAX_LIMITED_TOOLS }
 
-// Ordered defaults for the native picker only. The shell follows the Host, not the browser.
+// Ordered defaults for the native picker only. The shell tools follow the Host, not the
+// browser: Windows recommends pwsh plus the win_bash plugin tool, other hosts bash.
 export function defaultLimitedToolNames(platform: NodeJS.Platform): string[] {
+  const shells = platform === 'win32' ? ['pwsh', 'win_bash'] : ['bash']
   return [
-    'read', 'read_image', 'glob', 'grep', 'edit', 'write', 'apply_patch', platform === 'win32' ? 'pwsh' : 'bash',
-    'job_output', 'job_list', 'job_kill', 'working_directory', 'present', 'ask_user_question',
+    'read', 'read_image', 'glob', 'grep', 'edit', 'write', 'apply_patch', ...shells,
+    'job_output', 'job_list', 'job_kill', 'present', 'ask_user_question',
     'todo_write', 'cordis_inspect', 'skill', 'web_search', 'web_fetch',
     'codex_image_generate', 'load_workspace_dependencies', 'subagent', 'subagent_fork',
     'send_message', 'list_agents', 'create_goal', 'get_goal', 'update_goal', 'acp_cache',
@@ -21,9 +23,9 @@ export function defaultLimitedToolNames(platform: NodeJS.Platform): string[] {
     'chatgpt_connectors_describe', 'chatgpt_connectors_search', 'codex_subscription_preferences',
     'ffmpeg_adjust', 'ffmpeg_concat', 'ffmpeg_cut', 'ffmpeg_encode', 'ffmpeg_extract',
     'ffmpeg_frames', 'ffmpeg_gif', 'ffmpeg_health', 'ffmpeg_probe', 'ffmpeg_storyboard',
-    'ffmpeg_subtitle', 'list_subagent_models', 'plugin_manager', 'render_ui', 'schedule_create',
+    'ffmpeg_subtitle', 'list_subagent_models', 'plugin_manager', 'schedule_create',
     'schedule_edit', 'schedule_list', 'schedule_view', 'search_context', 'compress', 'decompress',
-    'validate_dsh_ui', 'subagent_codex', 'task_board_create', 'task_board_get', 'task_board_manage',
+    'subagent_codex', 'task_board_create', 'task_board_get', 'task_board_manage',
     'task_board_github_close_issue', 'task_board_github_comment', 'task_board_github_create_pr',
     'task_board_github_get', 'task_board_github_link_pr', 'task_board_github_list',
     'task_board_github_refresh', 'task_board_github_repositories', 'task_board_github_setup',

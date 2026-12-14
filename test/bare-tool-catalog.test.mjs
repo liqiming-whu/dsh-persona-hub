@@ -10,13 +10,17 @@ import { defaultLimitedToolNames } from '../src/bare-tool-catalog.ts'
 const bridge = Symbol.for('dsh-persona-hub.limitedToolSelection')
 const target = 'bare-tools', source = 'cordis'
 const deck = Array.from({ length: 140 }, (_, i) => `aaa_${i}`)
-const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
-const expectedDefaults = ['read', 'read_image', 'glob', 'grep', 'edit', 'write', 'apply_patch', shell, 'job_output',
-  'working_directory', 'cordis_inspect', 'skill', 'acp_cache', 'browser_tabs',
-  'chatgpt_connectors_search', 'ffmpeg_probe', 'plugin_manager', 'render_ui', 'validate_dsh_ui',
+const windowsHost = process.platform === 'win32'
+const shells = windowsHost ? ['pwsh', 'win_bash'] : ['bash']
+const expectedDefaults = ['read', 'read_image', 'glob', 'grep', 'edit', 'write', 'apply_patch', ...shells, 'job_output',
+  'cordis_inspect', 'skill', 'acp_cache', 'browser_tabs',
+  'chatgpt_connectors_search', 'ffmpeg_probe', 'plugin_manager',
   'task_board_run', 'workflow']
+// Tools dropped from the defaults stay selectable by hand but are never recommended.
+const dropped = ['working_directory', 'render_ui', 'validate_dsh_ui']
 const optIn = ['mcp__windows__click', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
-  'remote_list_hosts', 'squad_member_add', 'squads_list', 'custom_tool', 'pwsh_persistent']
+  'remote_list_hosts', 'squad_member_add', 'squads_list', 'custom_tool', 'pwsh_persistent',
+  ...dropped, ...(windowsHost ? [] : ['win_bash'])]
 // Register in reverse preference order; retired names must never be admitted.
 const both = [...deck, ...expectedDefaults.slice().reverse(), ...optIn]
 
@@ -122,13 +126,15 @@ test('per-Agent Web choices require both preset declarations and honor disabled 
   assert.deepEqual((await h.request()).value.names, [])
 })
 
-test('full catalog restores the ordered RC1 defaults; only the shell varies by Host', async t => {
+test('full catalog restores the ordered 85 defaults; only the shell tools vary by Host', async t => {
   const windows = defaultLimitedToolNames('win32')
-  assert.equal(new Set(windows).size, windows.length)
-  assert.ok(windows.length <= 128 && !windows.some(name => name.startsWith('ops_')))
-  assert.ok(windows.includes('pwsh')); assert.ok(!windows.includes('bash'))
+  assert.equal(windows.length, 85); assert.equal(new Set(windows).size, 85)
+  assert.ok(!windows.some(name => name.startsWith('ops_')))
+  assert.ok(windows.includes('pwsh') && windows.includes('win_bash')); assert.ok(!windows.includes('bash'))
+  for (const name of dropped) assert.ok(!windows.includes(name), `${name} is no longer a default`)
   for (const platform of ['linux', 'darwin']) {
-    assert.deepEqual(defaultLimitedToolNames(platform), windows.map(n => n === 'pwsh' ? 'bash' : n))
+    assert.deepEqual(defaultLimitedToolNames(platform),
+      windows.filter(n => n !== 'win_bash').map(n => n === 'pwsh' ? 'bash' : n))
   }
   const defaults = defaultLimitedToolNames(process.platform)
   const h = await host(t, { selection: [], candidates: [...defaults].reverse().concat(optIn) })
