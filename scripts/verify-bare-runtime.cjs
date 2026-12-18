@@ -1,4 +1,4 @@
-/* Offline Desktop RC1 acceptance. Build first, then run in a DSH Desktop shell:
+/* Offline Desktop RC2 acceptance. Build first, then run in a DSH Desktop shell:
  *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/verify-bare-runtime.cjs
  * Uses the installed Host's Loader, preset registry and complete Web preset trees.
  * No user profile, server, provider, tool dispatch, or persisted Session is needed.
@@ -16,7 +16,7 @@ async function verify(scratch) {
   const host = createRequire(base)
   const load = id => host(`@deepseek-ai/${id}`)
   assert.equal(host('./package.json').name, '@deepseek-ai/dsh')
-  assert.equal(host('./package.json').version, '0.3.0-rc.1')
+  assert.equal(host('./package.json').version, '0.3.0-rc.2')
   const { Context } = load('cordis')
   const { Loader, Group } = load('cordis-plugin-loader')
   const { parseEntryYaml } = load('cordis-plugin-include')
