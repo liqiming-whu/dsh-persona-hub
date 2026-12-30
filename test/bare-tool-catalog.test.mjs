@@ -15,7 +15,7 @@ const shells = windowsHost ? ['pwsh', 'win_bash'] : ['bash']
 const expectedDefaults = ['read', 'read_image', 'glob', 'grep', 'edit', 'write', 'apply_patch', ...shells, 'job_output',
   'cordis_inspect', 'skill', 'acp_cache', 'browser_tabs',
   'chatgpt_connectors_search', 'ffmpeg_probe', 'plugin_manager',
-  'task_board_run', 'workflow']
+  'task_board_run', 'wait_agent']
 // Tools dropped from the defaults stay selectable by hand but are never recommended.
 const dropped = ['working_directory', 'render_ui', 'validate_dsh_ui']
 const optIn = ['mcp__windows__click', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
@@ -126,9 +126,10 @@ test('per-Agent Web choices require both preset declarations and honor disabled 
   assert.deepEqual((await h.request()).value.names, [])
 })
 
-test('full catalog restores the ordered 85 defaults; only the shell tools vary by Host', async t => {
+test('full catalog restores the ordered 84 defaults; only the shell tools vary by Host', async t => {
   const windows = defaultLimitedToolNames('win32')
-  assert.equal(windows.length, 85); assert.equal(new Set(windows).size, 85)
+  assert.equal(windows.length, 84); assert.equal(new Set(windows).size, 84)
+  assert.ok(!windows.includes('workflow'), 'DSH 0.4 removed workflow')
   assert.ok(!windows.some(name => name.startsWith('ops_')))
   assert.ok(windows.includes('pwsh') && windows.includes('win_bash')); assert.ok(!windows.includes('bash'))
   for (const name of dropped) assert.ok(!windows.includes(name), `${name} is no longer a default`)

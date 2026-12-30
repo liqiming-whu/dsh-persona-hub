@@ -23,7 +23,13 @@ const sessionB = 'session-bare-b'
 test('the published Host and declaration imports are covered by peers, not just the dev SDK', async () => {
   const { default: ts } = await import('typescript')
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.engines.dsh, '^0.3.0-rc.1')
+  assert.equal(pkg.engines.dsh, '>=0.4.0-rc.2')
+  for (const [name, range] of Object.entries(pkg.peerDependencies)) {
+    if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, pkg.engines.dsh, name)
+  }
+  for (const [name, version] of Object.entries(pkg.devDependencies)) {
+    if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.4.0-rc.2', name)
+  }
   const files = ['.', './bare-tools-persona', './client'].flatMap(entry => Object.values(pkg.exports[entry]))
   for (const file of [...files, './lib/bare-limited.js']) {
     const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8')

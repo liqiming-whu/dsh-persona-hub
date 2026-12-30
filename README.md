@@ -26,14 +26,14 @@
 
 ## 裸模工具预设
 
-在**新会话发送第一条消息前**选择预设。两个预设分别沿用 DSH 0.3.0-rc.1 内置的创造模式和 PTC 模式，去掉默认编码助手身份和常规工具指导词。两者共用人设控制台的裸模提示词（支持会话覆盖），不改动官方预设，也不会复制用户对官方预设的私有修改。
+在**新会话发送第一条消息前**选择预设。两个预设分别沿用 DSH 0.4.0-rc.2 内置的创造模式和 PTC 模式，去掉默认编码助手身份和常规工具指导词。两者共用人设控制台的裸模提示词（支持会话覆盖），不改动官方预设，也不会复制用户对官方预设的私有修改。
 
 | 预设 | 模型看到的工具 | 适用场景 |
 | --- | --- | --- |
 | 裸模 · 工具模式 (`bare-tools`) | 从创造模式与本预设共同提供的候选中勾选，直接显示为原生工具，最多 128 项 | 模型直接按名称调用工具，或需要精简工具列表 |
 | 裸模 · PTC 模式 (`bare-ptc`) | 只有 `run_code` 一个入口，保留官方调用协议和按当前会话生成的 SDK | 网关限制顶层工具数量，或希望用程序组合调用 |
 
-**工具清单。** 在「设置 → 人设控制台 → 裸模 · 工具模式」查看或修改。推荐清单在 Windows 上共 85 项，涵盖文件与终端、浏览器、图像与音视频、子智能体、定时任务、任务看板和上下文管理等工具。推荐项按可用插件筛选，Windows 用 `pwsh` 和 `win_bash`（后者需要对应插件），macOS 和 Linux 用 `bash`，不拿无关工具补位。`working_directory`、`render_ui`、`validate_dsh_ui` 不再默认勾选，仍可手选。手选清单优先；清空表示不提供常规工具，不等于恢复推荐。联网工具仅在宿主为当前会话开放后可用。宿主提供计划退出操作时，它占用 128 项中的一个位置。PTC 模式不走这份清单。
+**工具清单。** 在「设置 → 人设控制台 → 裸模 · 工具模式」查看或修改。DSH 0.4 已移除 `workflow`，Windows 推荐清单最多 84 项，涵盖文件与终端、浏览器、图像与音视频、子智能体、定时任务、任务看板和上下文管理等工具。推荐项按可用插件筛选，Windows 用 `pwsh` 和 `win_bash`（后者需要对应插件），macOS 和 Linux 用 `bash`，不拿无关工具补位。`working_directory`、`render_ui`、`validate_dsh_ui` 不再默认勾选，仍可手选。手选清单优先；清空表示不提供常规工具，不等于恢复推荐。联网工具仅在宿主为当前会话开放后可用。宿主提供计划退出操作时，它占用 128 项中的一个位置。PTC 模式不走这份清单。
 
 **宿主上下文与可选提示分开。** 两种预设均保留工作区指令、时间、当前工作目录、权限策略和计划模式的必要状态提示。「设置 → 人设控制台 → 裸模提示词注入」只控制额外的人设和插件提示，默认不勾选，不影响普通会话。
 
@@ -171,9 +171,9 @@
 
 ### 1. 从本仓库安装
 
-安装公开版本时，从 [Releases](https://github.com/liqiming-whu/dsh-persona-hub/releases) 复制已有 `.tgz` 附件的链接，粘贴到 DSH 的「插件 → 添加插件」。如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。
+复制 [dsh-persona-hub-1.12.2.tgz](https://github.com/liqiming-whu/dsh-persona-hub/releases/download/v1.12.2/dsh-persona-hub-1.12.2.tgz) 的链接，粘贴到 DSH 的「插件 → 添加插件」。如果 pnpm 要求确认，核对来源后只批准该安装包，不必关闭全局校验。
 
-当前源码版本为 **1.12.1**。要使用本版本，可在仓库根目录本地构建并打包，再在「添加插件」中选择生成的 `dsh-persona-hub-1.12.1.tgz`：
+也可以在仓库根目录本地构建并打包，再在「添加插件」中选择生成的 `dsh-persona-hub-1.12.2.tgz`：
 
 ```bash
 pnpm install --frozen-lockfile
@@ -181,7 +181,7 @@ pnpm run check
 pnpm pack
 ```
 
-也可在同一目录用命令行安装本地包：`dsh plugin --profile desktop add ./dsh-persona-hub-1.12.1.tgz`（`dsh web` 使用 `web` profile）。
+也可在同一目录用命令行安装本地包：`dsh plugin --profile desktop add ./dsh-persona-hub-1.12.2.tgz`（`dsh web` 使用 `web` profile）。
 
 ### 2. 首次打开
 
@@ -211,7 +211,7 @@ pnpm pack
 
 ## 🧩 兼容性
 
-- 宿主版本要求为 **DSH `^0.3.0-rc.1`**，客户端使用宿主的 React 19。裸模预设需要包含官方 Web 预设的宿主；0.2.x 请使用兼容的旧版本。
+- 宿主版本要求为 **DSH `>=0.4.0-rc.2`**，客户端使用宿主的 React 19。裸模预设需要包含官方 Web 预设的宿主；DSH 0.3 用户请保留 [v1.12.1](https://github.com/liqiming-whu/dsh-persona-hub/releases/tag/v1.12.1)。
 - 可选协作插件：[`dsh-environment-context`](https://github.com/liqiming-whu/dsh-environment-context)（环境上下文，缺失时自动兜底）、[`@changfenhuang/dsh-genui`](https://github.com/omdsh-dev/dsh-genui)（若要让回复里的 `dsh-ui` 卡片渲染）。
 
 ---

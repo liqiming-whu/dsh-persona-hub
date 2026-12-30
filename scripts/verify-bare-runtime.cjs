@@ -1,4 +1,4 @@
-/* Offline Desktop RC2 acceptance. Build first, then run in a DSH Desktop shell:
+/* Offline Desktop acceptance. Build first, then run in a DSH Desktop shell:
  *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/verify-bare-runtime.cjs
  * Uses the installed Host's Loader, preset registry and complete Web preset trees.
  * No user profile, server, provider, tool dispatch, or persisted Session is needed.
@@ -16,7 +16,8 @@ async function verify(scratch) {
   const host = createRequire(base)
   const load = id => host(`@deepseek-ai/${id}`)
   assert.equal(host('./package.json').name, '@deepseek-ai/dsh')
-  assert.equal(host('./package.json').version, '0.3.0-rc.2')
+  const runtime = host('./package.json').version
+  assert.equal(load('dsh-app-boot').evaluatePluginCompatibility(require('../package.json'), {}, runtime), undefined, runtime)
   const { Context } = load('cordis')
   const { Loader, Group } = load('cordis-plugin-loader')
   const { parseEntryYaml } = load('cordis-plugin-include')
@@ -228,7 +229,7 @@ async function verify(scratch) {
       }
       const actual = (await project(sdk)).sections['tools:sdk']
       assert.equal(actual, (await project(program)).sections['tools:sdk'])
-      for (const name of web) assert.equal(actual.includes(`  ${name}: `), webReady, name)
+      for (const name of web) assert.equal(actual.includes(`tools.${name}: `), webReady, name)
     }
     console.log('PASS Web tools follow Host route readiness in both modes, without opening the picker again')
     for (const selected of [[], ['read', 'apply_patch', 'cordis_inspect'], names.slice(0, 128)]) {

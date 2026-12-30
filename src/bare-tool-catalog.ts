@@ -30,7 +30,7 @@ export function defaultLimitedToolNames(platform: NodeJS.Platform): string[] {
     'task_board_github_get', 'task_board_github_link_pr', 'task_board_github_list',
     'task_board_github_refresh', 'task_board_github_repositories', 'task_board_github_setup',
     'task_board_list', 'task_board_run', 'task_board_schedule', 'task_board_set_parent',
-    'wait_agent', 'workflow',
+    'wait_agent',
   ]
 }
 
